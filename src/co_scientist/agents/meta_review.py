@@ -107,7 +107,18 @@ class MetaReviewAgent:
         if not ranked:
             return AgentResult(notes=["meta-review: no ranked hypotheses to summarize"])
         top = ranked[:MAX_ITEMS]
-        clusters = ctx.memory.list(Cluster, run_id=ctx.run.id)
+        # FR-021: a cluster label can describe a withheld mechanism, so skip any cluster
+        # that still references a withheld member before showing it to the overview model.
+        withheld = {
+            h.id
+            for h in ctx.memory.list(Hypothesis, run_id=ctx.run.id)
+            if h.status == HypothesisStatus.WITHHELD
+        }
+        clusters = [
+            c
+            for c in ctx.memory.list(Cluster, run_id=ctx.run.id)
+            if not any(m in withheld for m in c.member_ids)
+        ]
         titles = {h.id: (h.title or h.summary[:80]) for h in ranked}
         clusters_text = (
             "\n".join(

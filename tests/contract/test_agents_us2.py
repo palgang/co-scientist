@@ -19,7 +19,7 @@ from co_scientist.models.model_config import ModelProfile, ModelSettings
 from co_scientist.models.review import Review, Reviewer, ReviewKind, ReviewVerdict
 from co_scientist.models.run import Budget, LiteratureSourceKind, Run, RunConfiguration
 from co_scientist.models.telemetry import AgentTask
-from co_scientist.models.tournament import MatchFormat, TournamentMatch
+from co_scientist.models.tournament import Cluster, MatchFormat, TournamentMatch
 from co_scientist.providers.fake import FakeModelProvider, RecordedResponse, Recording
 from co_scientist.providers.registry import (
     AgentLLM,
@@ -304,3 +304,28 @@ async def test_meta_review_overview_drops_unknown_ids(memory: SQLiteMemory) -> N
     assert len(meta.directions) == 1
     assert meta.directions[0].hypothesis_ids == [a.id, b.id]
     assert "hyp_DOESNOTEXIST" not in meta.directions[0].hypothesis_ids
+
+
+async def test_meta_review_overview_omits_withheld_cluster_labels(memory: SQLiteMemory) -> None:
+    """A cluster label describing a withheld mechanism must not reach the overview model."""
+    response = RecordedResponse(json={"content": "Overview.", "directions": []})
+    ctx = make_ctx(memory, AgentName.META_REVIEW, [response])
+    ranked = add_hypothesis(memory, ctx.run, "Safe", "A safe mechanism", elo=1300)
+    withheld = add_hypothesis(memory, ctx.run, "Unsafe", "An unsafe mechanism")
+    withheld.status = HypothesisStatus.WITHHELD
+    memory.put(withheld)
+    memory.put(
+        Cluster(
+            run_id=ctx.run.id,
+            member_ids=[ranked.id, withheld.id],
+            label="the unsafe mechanism family",
+        )
+    )
+    task = AgentTask(
+        run_id=ctx.run.id,
+        agent=AgentName.META_REVIEW,
+        payload={"kind": OVERVIEW, "iteration": 1},
+    )
+    await MetaReviewAgent().run(task, ctx)
+    system = ctx.llm.provider.calls[0]["system"]  # type: ignore[attr-defined]
+    assert "unsafe mechanism family" not in system
