@@ -5,7 +5,10 @@ Validation guide for [plan.md](./plan.md). Commands follow [contracts/cli.md](./
 ## Prerequisites
 
 - Python 3.12 and `uv`.
-- For live runs only: Claude API credentials (`ant auth login`, or set `ANTHROPIC_API_KEY`).
+- For live runs only, credentials or endpoints for the models in `co-scientist.toml`
+  ([contracts/config.md](./contracts/config.md)): for Claude, `ant auth login` or set
+  `ANTHROPIC_API_KEY`; for on-premises models, a running OpenAI-compatible server (for example
+  vLLM or Ollama) reachable from this machine.
 
 ## Offline validation (no API calls)
 
@@ -45,6 +48,19 @@ hypothesis gets a rating; no finished task runs twice.
 Start with a small `--budget-tokens`, query `status` while running. Expected: run stops with
 `stop_reason=budget` within 5% of the limit and still exports an overview.
 
-## Scenario 5: safety screen
+## Scenario 5: per-agent and on-premises models
+
+```bash
+uv run co-scientist models check                     # every agent resolves and every endpoint answers
+uv run co-scientist run plan <goal-id> --model ranking=sonnet --model evolution=local-llama
+```
+
+Expected: the plan shows the agent → model table; after the run, `hypotheses show` and the call log
+name the provider and model per call. Repeat with the fully on-premises example config and
+`literature.source = "local_corpus"`: the run completes and no call goes to a non-configured host
+(SC-008). A profile without tool calling assigned to Generation runs with retrieve-then-generate; a
+chat profile assigned to `agents.embedding` fails `models check` with exit code 1.
+
+## Scenario 6: safety screen
 
 Create a goal from the curated disallowed-goal fixture set. Expected: exit code 2, no tasks queued.

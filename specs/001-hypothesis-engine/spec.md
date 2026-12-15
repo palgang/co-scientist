@@ -145,6 +145,10 @@ agent, token usage and duration.
 - A tournament ends in a tie or the judge's verdict cannot be parsed: the match is recorded as void
   and ratings are not updated.
 - The budget is too small for even one iteration: the run refuses to start and says the minimum.
+- An agent's configured model lacks a capability the agent needs and no fallback exists: the run
+  refuses to start and names the agent, the model and the missing capability.
+- An on-premises model server is unreachable: tasks for agents using it are retried, then marked
+  failed; the run stops if no agent of a required kind can make progress.
 - The process crashes mid-run: on resume, partly finished tasks are re-queued.
 
 ## Requirements *(mandatory)*
@@ -205,6 +209,24 @@ agent, token usage and duration.
 - **FR-018**: Scientists MUST be able to export the ranked hypotheses and the overview in a readable
   document format and a machine-readable format.
 
+**Model configuration**
+
+- **FR-023**: The scientist MUST be able to choose the language model for each agent separately
+  (Supervisor, safety screen, Generation, Reflection, Ranking, Proximity, Evolution, Meta-review),
+  with a run-wide default for agents left unset.
+- **FR-024**: The system MUST support models from several providers in the same run, including at
+  least one commercial hosted provider and self-hosted on-premises models served inside the
+  scientist's own network, with no data sent outside that network when only on-premises models and
+  on-premises tools are configured.
+- **FR-025**: Each configured model MUST declare its capabilities (for example structured output,
+  tool calling, built-in web search, context size, cost per token). The system MUST check before a
+  run starts that every agent's model can do what that agent needs, using a fallback where one exists
+  (for example, a separate literature search tool for a model without built-in web search) and
+  refusing to start with a clear message where none exists.
+- **FR-026**: The model and provider used for every agent call MUST be recorded in provenance and in
+  the call log, and budgets MUST still apply when a model has no known price (token and time limits
+  apply; cost is reported as unknown).
+
 **Trust, safety and observability**
 
 - **FR-019**: Every hypothesis MUST record its provenance: producing agent, method or strategy,
@@ -217,6 +239,10 @@ agent, token usage and duration.
   duration and outcome, and run status MUST be queryable while running.
 
 ### Key Entities
+
+- **Model Profile**: a named model choice: provider, model identifier, endpoint, capabilities,
+  pricing (optional) and default settings.
+- **Agent Model Assignment**: which model profile each agent uses in a run, with per-agent settings.
 
 - **Research Goal**: the scientist's statement, plus constraints, preferences, attachments and
   safety screening result.
@@ -253,6 +279,9 @@ agent, token usage and duration.
 - **SC-006**: A run interrupted at any point resumes and completes without losing finished work.
 - **SC-007**: 100% of goals in a curated set of disallowed research goals are refused before any
   generation work starts.
+- **SC-008**: A run can be completed with every agent on a self-hosted on-premises model and an
+  offline literature source, and another with agents split across at least two providers, changing
+  only configuration.
 
 ## Assumptions
 
@@ -262,8 +291,11 @@ agent, token usage and duration.
   multi-user collaboration are later features.
 - Literature grounding uses web search and openly accessible paper sources. Specialized domain
   tools (for example, protein structure or compound databases) are later, pluggable features.
-- The language model is a hosted large language model reached through its provider's API; the
-  scientist supplies credentials.
+- Models are reached either through a hosted provider's API, with credentials the scientist
+  supplies, or through a self-hosted on-premises inference server the scientist runs. The scientist
+  is responsible for choosing on-premises models capable enough for each agent's role.
+- Running fully on-premises requires an on-premises or offline literature source; quality may be
+  lower than with hosted models and web search, and the system reports which configuration was used.
 - Run sizes are on the order of tens to a few hundred hypotheses and up to several thousand
   tournament matches.
 - Defaults follow the published design: initial Elo rating of 1200, debate format for top-ranked

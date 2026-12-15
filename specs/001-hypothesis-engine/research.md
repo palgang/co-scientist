@@ -21,28 +21,55 @@ considered.
   constitution's Technical Constraints.
 - **Alternatives considered**: TypeScript (good SDK support, weaker scientific ecosystem).
 
-## R3. Model provider and calling pattern
+## R3. Model providers and per-agent model configuration
 
-- **Decision**: Anthropic Claude through the official `anthropic` Python SDK, Messages API. Default
-  model `claude-opus-5-5` for every agent, configurable per agent. Adaptive thinking (the model's
-  default), `output_config.effort` set per agent (for example `high` for Generation, Reflection deep
-  review and debates; `medium` for quick reviews and single-turn matches). Streaming with
-  `get_final_message()` for long outputs. Structured outputs (`output_config.format`) to get typed
-  JSON from each agent. Server-side refusal fallbacks enabled.
-- **Rationale**: The orchestration is code-driven (the Supervisor owns the loop and the queue), so
-  plain Messages API calls fit better than a hosted agent runtime. Structured outputs remove brittle
-  parsing. Per-agent model and effort settings are the main cost levers.
-- **Alternatives considered**: Claude Managed Agents (hosts the loop, but this design's loop is the
-  Supervisor itself and must run deterministically under test); a multi-provider wrapper such as
-  LiteLLM (deferred; the provider interface allows adding one later).
+- **Decision**: Every model call goes through a provider-neutral `ModelProvider` interface. Models
+  are declared as named **model profiles** in a configuration file and assigned per agent, with a
+  run-wide default. v1 ships three adapters:
+  1. `anthropic`: the official `anthropic` SDK (Messages API) for Claude, also reaching Claude on
+     Amazon Bedrock and Google Vertex AI through the SDK's platform clients. Default profile:
+     `claude-opus-5-5` with adaptive thinking, per-agent `effort`, streaming, structured outputs,
+     server-side web search, and refusal fallbacks.
+  2. `openai_compatible`: the official `openai` SDK pointed at any OpenAI-compatible Chat
+     Completions endpoint through `base_url`. One adapter covers OpenAI itself and the common
+     on-premises servers (vLLM, SGLang, Ollama, LM Studio, llama.cpp server, Hugging Face TGI,
+     LocalAI), so local models need no extra code.
+  3. `gemini` (optional extra): the `google-genai` SDK.
+  Each profile declares its **capabilities** (structured output mode, tool calling, built-in web
+  search, context window, max output tokens, thinking or effort control) and optional **pricing**.
+  At run start the Supervisor checks every agent's needs against its model's capabilities and either
+  selects a fallback or refuses to start (FR-025).
+- **Capability fallbacks**:
+  - Structured output: use the provider's native JSON-schema mode when declared (Claude
+    `output_config.format`, OpenAI `response_format` with `json_schema`, vLLM/SGLang guided
+    decoding, Ollama `format`); otherwise put the schema in the prompt, then validate with Pydantic
+    and make one repair attempt before counting the call as failed.
+  - Literature tools: use the provider's built-in web search when declared; otherwise run a
+    client-side tool loop over the configured `LiteratureSource` (R4). If the model has no tool
+    calling at all, the agent does a retrieve-then-generate step: the Supervisor searches first and
+    puts the results in the prompt.
+  - Thinking and effort: mapped per adapter (Claude `effort`, OpenAI `reasoning_effort`, ignored
+    where unsupported) and recorded so results stay comparable.
+- **Rationale**: Igor asked for per-agent models across providers including on-premises ones. The
+  OpenAI-compatible protocol is what nearly every local inference server speaks, so it gives the
+  widest on-prem coverage for the least code. Declared capabilities keep agents provider-agnostic
+  while still using the best feature a provider has.
+- **Alternatives considered**: LiteLLM as the only provider layer (very broad coverage, but it hides
+  provider-specific features such as Claude's structured outputs, effort and refusal handling, and
+  adds a large dependency; it can be added later as a fourth adapter behind the same interface); a
+  single hard-coded provider (rejected by the requirement); Claude Managed Agents (the Supervisor
+  owns the loop and must run deterministically under test, and it would not cover other providers).
 
 ## R4. Literature grounding
 
-- **Decision**: Use the model's server-side web search and web fetch tools for literature
-  exploration and claim checking in v1, behind a `LiteratureSource` interface. Optionally add direct
-  open APIs (for example Europe PMC, arXiv, Semantic Scholar) as further implementations.
-- **Rationale**: Server-side search needs no extra keys and returns citable URLs; the interface keeps
-  room for open scholarly APIs that give structured metadata.
+- **Decision**: A `LiteratureSource` interface with three v1 implementations: (a) provider built-in
+  web search and fetch, used when the agent's model declares it (for example Claude's server-side
+  tools); (b) open scholarly APIs called from the client (Europe PMC and arXiv first), usable with
+  any model; (c) a local corpus source that indexes a folder of papers (PDF or text) with BM25, for
+  air-gapped on-premises deployments. The run configuration picks the source; on-prem-only runs use
+  (c) or an internal search endpoint.
+- **Rationale**: Built-in search is the least work when available, but local models do not have it,
+  and fully on-prem runs must not send queries outside the network (FR-024).
 - **Alternatives considered**: Building a local paper index with embeddings (heavier, deferred).
 
 ## R5. Persistence ("context memory")
@@ -74,10 +101,12 @@ considered.
 
 ## R8. Proximity
 
-- **Decision**: Ask the model to produce a pairwise similarity judgement for small pools, and use
-  text embeddings plus agglomerative clustering once the pool grows, behind a `SimilarityBackend`
-  interface. v1 ships the model-judged backend plus a simple lexical (TF-IDF) backend for tests.
-- **Rationale**: Avoids an extra embedding provider dependency in v1 while staying swappable.
+- **Decision**: A `SimilarityBackend` interface with three backends: embeddings from a configured
+  embedding profile (any OpenAI-compatible `/embeddings` endpoint, so local embedding models work)
+  plus agglomerative clustering; model-judged pairwise similarity for small pools; and TF-IDF as the
+  zero-dependency default and test backend.
+- **Rationale**: Embeddings scale best, and making them a model profile keeps them configurable and
+  on-prem capable like every other model.
 - **Alternatives considered**: Mandatory embedding service (extra dependency and keys).
 
 ## R9. Safety screening

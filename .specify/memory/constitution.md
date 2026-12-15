@@ -89,8 +89,11 @@ Rationale: the hard part of this project is the science loop, not the infrastruc
 ## Technical Constraints
 
 - Language: Python 3.12+ with type hints checked by a static type checker; packaging via `uv`.
-- Default model provider: Anthropic Claude via the official `anthropic` SDK; model IDs are
-  configuration, not code. Other providers may be added behind the provider interface.
+- Models are configuration, not code. Each agent's model (provider, model ID and settings) MUST be
+  selectable independently, and the system MUST support several providers, including self-hosted
+  on-premises models, behind one provider interface. Anthropic Claude via the official `anthropic`
+  SDK is the default; no agent may depend on a capability that only one provider offers without a
+  fallback that works on the others.
 - Secrets (API keys) come from the environment or the provider's standard credential chain and MUST
   never be committed, logged or written to run records.
 - Persisted run state uses versioned schemas; a schema change ships with a migration or a documented
@@ -117,4 +120,4 @@ Rationale: the hard part of this project is the science loop, not the infrastruc
   adding a principle or materially expanding guidance, PATCH for clarifications.
 - Compliance is reviewed at every plan (Constitution Check) and every pull request review.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-15 | **Last Amended**: 2026-12-15
+**Version**: 1.1.0 | **Ratified**: 2026-12-15 | **Last Amended**: 2026-12-15

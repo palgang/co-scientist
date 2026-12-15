@@ -27,7 +27,45 @@ ULIDs (sortable by creation time). Every record has `created_at`; mutable record
 | elo_k | int | Default 32 |
 | debate_top_k | int | Default 10 |
 | convergence_window | int | Default 30 matches |
-| agent_models | dict[AgentName, ModelSettings] | model id + effort per agent |
+| default_model | str | Model profile name used by agents without an assignment |
+| agent_models | dict[AgentName, AgentModelAssignment] | Per-agent override; see below |
+| embedding_model | str \| None | Embedding profile for Proximity; None = TF-IDF |
+| literature_source | enum: builtin, scholarly_api, local_corpus, none | Plus source settings |
+
+## ModelProfile
+
+Loaded from `co-scientist.toml` (see [contracts/config.md](./contracts/config.md)); snapshotted into
+the run so a resumed run uses the same models.
+
+| Field | Type | Notes |
+|---|---|---|
+| name | str | Unique key, e.g. `opus`, `local-llama` |
+| provider | enum: anthropic, openai_compatible, gemini | Adapter to use |
+| model | str | Provider's model identifier |
+| platform | enum: direct, bedrock, vertex \| None | anthropic only |
+| base_url | str \| None | Required for on-prem `openai_compatible` endpoints |
+| api_key_env | str \| None | Name of the env var holding the key; the key itself is never stored |
+| kind | enum: chat, embedding | |
+| capabilities | Capabilities | See below; adapter defaults, overridable per profile |
+| pricing | Pricing \| None | input/output USD per 1M tokens; None = unknown (local models) |
+| defaults | ModelSettings | effort, max_tokens, temperature (where the provider accepts it) |
+| timeout_s | int | Default 600 |
+
+**Capabilities**: `structured_output` (native_json_schema, json_mode, none), `tool_calling` (bool),
+`builtin_web_search` (bool), `thinking_control` (effort, reasoning_effort, none), `context_window`
+(int), `max_output_tokens` (int).
+
+## AgentModelAssignment
+
+| Field | Type | Notes |
+|---|---|---|
+| agent | AgentName | supervisor, safety, generation, reflection, ranking, proximity, evolution, meta_review |
+| model | str | ModelProfile name |
+| settings | ModelSettings | Overrides the profile's defaults, e.g. effort `high` for Generation |
+
+Validation at run start: each agent's required capabilities (structured output; tool calling or a
+retrieval fallback for Generation and Reflection) are satisfied directly or through a fallback,
+otherwise the run is refused naming agent, model and capability (FR-025).
 
 ## Run
 
@@ -65,8 +103,8 @@ or `completed`.
 | provenance | Provenance | |
 
 **Provenance**: `agent` (AgentName), `method` (e.g. literature_exploration, debate, evolve:combine),
-`parent_ids` (list[str]), `source_ids` (list[str]), `model` (str), `prompt_version` (str),
-`task_id` (str).
+`parent_ids` (list[str]), `source_ids` (list[str]), `model_profile` (str), `provider` (str),
+`model` (str), `prompt_version` (str), `task_id` (str).
 
 ## Review
 
@@ -121,5 +159,6 @@ or `completed`.
 
 ## ModelCallRecord
 
-`id`, `task_id`, `agent`, `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`,
-`duration_ms`, `stop_reason`, `estimated_cost_usd`. Never stores credentials.
+`id`, `task_id`, `agent`, `model_profile`, `provider`, `model`, `endpoint_host`, `input_tokens`,
+`output_tokens`, `cache_read_tokens`, `duration_ms`, `stop_reason`, `structured_output_mode`
+(native or prompted), `estimated_cost_usd` (None when pricing is unknown). Never stores credentials.

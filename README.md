@@ -4,7 +4,8 @@ An open implementation of a multi-agent AI research partner, based on Google Dee
 [Co-Scientist](https://deepmind.google/blog/co-scientist-a-multi-agent-ai-partner-to-accelerate-research/)
 design (paper: Gottweis et al., *Towards an AI co-scientist*, arXiv:2502.18864). A supervisor
 coordinates Generation, Reflection, Ranking, Proximity, Evolution and Meta-review agents that turn a
-scientist's research goal into ranked, grounded, testable hypotheses.
+scientist's research goal into ranked, grounded, testable hypotheses. Each agent's model is configurable, across
+hosted providers (Claude by default, OpenAI, Gemini) and self-hosted on-premises models.
 
 ## Spec-driven development
 

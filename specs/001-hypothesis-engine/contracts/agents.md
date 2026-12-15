@@ -20,21 +20,44 @@ tasks. Agents never call each other.
 Every agent output is validated against its Pydantic schema; a validation failure counts as a failed
 attempt. Each hypothesis-producing output MUST fill `Provenance`.
 
+## Agent capability needs
+
+| Agent | Needs | Fallback when the model lacks it |
+|---|---|---|
+| all | structured output | prompted JSON + validation + one repair attempt |
+| Generation, Reflection (full/deep) | literature tool use | client-side tool loop over `LiteratureSource`; with no tool calling, retrieve-then-generate |
+| Ranking (debate) | multi-turn context ≥ 32k tokens | single-turn comparison, recorded as such |
+| Proximity | embeddings (optional) | model-judged similarity, then TF-IDF |
+
 ## ModelProvider
 
+One adapter per provider (`anthropic`, `openai_compatible`, `gemini`), each built from a
+`ModelProfile`. Agents receive the provider already resolved for them and never see provider
+specifics.
+
 ```text
+capabilities: Capabilities           # declared by the profile
+
 async generate(
     agent: AgentName,
     system: str,
-    messages: list[Message],
+    messages: list[Message],          # provider-neutral messages
     output_schema: type[BaseModel] | None,
-    tools: list[ToolSpec],          # e.g. web_search, web_fetch
-    settings: ModelSettings,        # model id, effort, max_tokens
-) -> ModelResponse                  # parsed output, sources, usage, stop_reason
+    tools: list[ToolSpec],            # neutral specs; built-in search mapped where declared
+    settings: ModelSettings,          # effort, max_tokens, temperature
+) -> ModelResponse                    # parsed output, tool calls, sources, usage, stop_reason
+
+async embed(texts: list[str]) -> list[list[float]]   # embedding profiles only
 ```
 
-- `stop_reason == "refusal"` is surfaced, never retried around.
+- Adapters translate neutral messages, tools and settings to the provider's API and back, and map
+  provider stop reasons to a neutral set: `end`, `max_tokens`, `tool_use`, `refusal`, `error`.
+- `refusal` is surfaced, never retried around, whatever the provider.
+- Settings a provider does not support (for example effort on a local model) are dropped and the
+  drop is recorded in the call log.
 - Usage is reported for `ModelCallRecord` and `BudgetTracker`.
+- The same contract test suite runs against every adapter, using local stub HTTP servers that
+  speak the Anthropic and OpenAI-compatible protocols.
 - `FakeModelProvider` replays recordings keyed by (agent, prompt version, hash of inputs) and fails
   loudly on a missing recording.
 

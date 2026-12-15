@@ -1,13 +1,17 @@
 # Contract: `co-scientist` CLI
 
-All commands take `--workspace PATH` (default `./.co-scientist`, holding the SQLite database) and
-`--json` to print machine-readable output. Exit codes: 0 success, 1 user error, 2 refused by safety
-screen, 3 budget too small, 4 internal error.
+All commands take `--workspace PATH` (default `./.co-scientist`, holding the SQLite database),
+`--config PATH` (model configuration, see [config.md](./config.md)) and `--json` to print
+machine-readable output. Exit codes: 0 success, 1 user error (including invalid
+model configuration), 2 refused by safety screen, 3 budget too small, 4 internal error, 5 a model
+lacks a capability its agent needs and no fallback exists.
 
 | Command | Purpose | Key options | Output |
 |---|---|---|---|
 | `co-scientist goal new "<text>"` | Create a goal and screen it | `--constraint`, `--preference`, `--attach FILE` (repeatable) | Goal id, safety verdict |
-| `co-scientist run plan <goal-id>` | Draft a run configuration for review | `--budget-time`, `--budget-tokens`, `--budget-cost`, `--max-iterations`, `--concurrency` | Run id (status `draft`) and the configuration |
+| `co-scientist models list` | Show model profiles and per-agent assignment | | Profiles, capabilities, resolved agent → model table |
+| `co-scientist models check` | Validate config and reach each endpoint | `--agent NAME` to check one | Per agent: model, reachable, capabilities, fallbacks; exit 1 on failure |
+| `co-scientist run plan <goal-id>` | Draft a run configuration for review | `--budget-time`, `--budget-tokens`, `--budget-cost`, `--max-iterations`, `--concurrency`, `--model AGENT=PROFILE` (repeatable), `--default-model PROFILE` | Run id (status `draft`) and the configuration, including the resolved agent → model table |
 | `co-scientist run edit <run-id>` | Edit a draft configuration | `--criterion`, budget options | Updated configuration |
 | `co-scientist run start <run-id>` | Start or resume a run | `--follow` to stream status | Final status and stop reason |
 | `co-scientist run pause <run-id>` | Pause after in-flight tasks finish | | Status |
