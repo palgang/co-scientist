@@ -1,0 +1,164 @@
+# Data Model: Co-Scientist Hypothesis Engine
+
+Phase 1 output for [plan.md](./plan.md). All records are Pydantic models persisted in SQLite. IDs are
+ULIDs (sortable by creation time). Every record has `created_at`; mutable records have `updated_at`.
+
+## ResearchGoal
+
+| Field | Type | Notes |
+|---|---|---|
+| id | str | |
+| text | str | Required, non-empty |
+| constraints | list[str] | Optional |
+| preferences | list[str] | Optional, e.g. "favour low-cost experiments" |
+| attachments | list[Attachment] | Reference documents supplied by the scientist |
+| safety_verdict | enum: pending, allowed, refused | Set by the goal screen |
+| safety_reason | str \| None | Required when refused |
+
+## RunConfiguration
+
+| Field | Type | Notes |
+|---|---|---|
+| goal_id | str | FK ResearchGoal |
+| evaluation_criteria | list[str] | Derived by Supervisor; editable |
+| budget | Budget | max_wall_clock_s, max_tokens, max_cost_usd, max_iterations (any subset, at least one) |
+| concurrency | int | Default 8, min 1 |
+| elo_initial | int | Default 1200 |
+| elo_k | int | Default 32 |
+| debate_top_k | int | Default 10 |
+| convergence_window | int | Default 30 matches |
+| default_model | str | Model profile name used by agents without an assignment |
+| agent_models | dict[AgentName, AgentModelAssignment] | Per-agent override; see below |
+| embedding_model | str \| None | Embedding profile for Proximity; None = TF-IDF |
+| literature_source | enum: builtin, scholarly_api, local_corpus, none | Plus source settings |
+
+## ModelProfile
+
+Loaded from `co-scientist.toml` (see [contracts/config.md](./contracts/config.md)); snapshotted into
+the run so a resumed run uses the same models.
+
+| Field | Type | Notes |
+|---|---|---|
+| name | str | Unique key, e.g. `opus`, `local-llama` |
+| provider | enum: anthropic, openai_compatible, gemini | Adapter to use |
+| model | str | Provider's model identifier |
+| platform | enum: direct, bedrock, vertex \| None | anthropic only |
+| base_url | str \| None | Required for on-prem `openai_compatible` endpoints |
+| api_key_env | str \| None | Name of the env var holding the key; the key itself is never stored |
+| kind | enum: chat, embedding | |
+| capabilities | Capabilities | See below; adapter defaults, overridable per profile |
+| pricing | Pricing \| None | input/output USD per 1M tokens; None = unknown (local models) |
+| defaults | ModelSettings | effort, max_tokens, temperature (where the provider accepts it) |
+| timeout_s | int | Default 600 |
+
+**Capabilities**: `structured_output` (native_json_schema, json_mode, none), `tool_calling` (bool),
+`builtin_web_search` (bool), `thinking_control` (effort, reasoning_effort, none), `context_window`
+(int), `max_output_tokens` (int).
+
+## AgentModelAssignment
+
+| Field | Type | Notes |
+|---|---|---|
+| agent | AgentName | supervisor, safety, generation, reflection, ranking, proximity, evolution, meta_review |
+| model | str | ModelProfile name |
+| settings | ModelSettings | Overrides the profile's defaults, e.g. effort `high` for Generation |
+
+Validation at run start: each agent's required capabilities (structured output; tool calling or a
+retrieval fallback for Generation and Reflection) are satisfied directly or through a fallback,
+otherwise the run is refused naming agent, model and capability (FR-025).
+
+## Run
+
+| Field | Type | Notes |
+|---|---|---|
+| id | str | |
+| goal_id | str | |
+| config | RunConfiguration | Snapshot at start |
+| status | enum | See transitions below |
+| iteration | int | Incremented after each meta-review |
+| usage | BudgetUsage | tokens, cost, elapsed seconds |
+| stop_reason | enum \| None | budget, converged, scientist, error |
+
+Transitions: `draft → refused` (goal screen fails); `draft → running`; `running ⇄ paused`;
+`running → stopped` (budget or scientist); `running → completed` (converged or max iterations);
+`stopped|paused → running` (resume, if budget remains). Overview is produced on entering `stopped`
+or `completed`.
+
+## Hypothesis
+
+| Field | Type | Notes |
+|---|---|---|
+| id | str | |
+| run_id | str | |
+| summary | str | One paragraph |
+| rationale | str | Detailed reasoning |
+| experiment | str | Proposed validation experiment |
+| citations | list[str] | SourceRecord ids only (FR-020) |
+| author | enum: agent, scientist | |
+| status | enum | new → reviewed → ranked; new/reviewed → rejected; any → withheld |
+| elo | float \| None | Set when first ranked |
+| matches_played | int | |
+| cluster_id | str \| None | |
+| scientist_mark | enum: none, preferred, rejected | |
+| provenance | Provenance | |
+
+**Provenance**: `agent` (AgentName), `method` (e.g. literature_exploration, debate, evolve:combine),
+`parent_ids` (list[str]), `source_ids` (list[str]), `model_profile` (str), `provider` (str),
+`model` (str), `prompt_version` (str), `task_id` (str).
+
+## Review
+
+| Field | Type | Notes |
+|---|---|---|
+| id | str | |
+| hypothesis_id | str | |
+| reviewer | enum: reflection, scientist | |
+| kind | enum: initial, full, deep_verification, observation, simulation, tournament, scientist | |
+| scores | dict[criterion, int 1–5] | correctness, novelty, quality, testability, safety |
+| verdict | enum: pass, fail, unsafe | unsafe → hypothesis withheld |
+| critique | str | |
+| source_ids | list[str] | Evidence used |
+
+## TournamentMatch
+
+| Field | Type | Notes |
+|---|---|---|
+| id | str | |
+| run_id | str | |
+| a_id, b_id | str | Distinct hypotheses |
+| format | enum: single_turn, debate | |
+| transcript | str | |
+| winner_id | str \| None | None = void match |
+| elo_before | (float, float) | |
+| elo_after | (float, float) | Equal to before when void |
+
+## Cluster
+
+`id`, `run_id`, `member_ids` (list[str]), `label` (str), `duplicate_pairs` (list[tuple[str, str]]).
+
+## MetaReview
+
+`id`, `run_id`, `iteration`, `kind` (feedback, overview), `content` (str), `directions`
+(list[ResearchDirection] for overviews: title, summary, hypothesis_ids, next_experiments).
+
+## SourceRecord
+
+`id`, `run_id`, `url`, `title`, `retrieved_at`, `excerpt`. Created only from tool results.
+
+## AgentTask
+
+| Field | Type | Notes |
+|---|---|---|
+| id | str | |
+| run_id | str | |
+| agent | AgentName | |
+| payload | JSON | Agent-specific input reference |
+| status | enum: queued, running, done, failed | running → queued on resume |
+| attempts | int | Max 3 by default |
+| error | str \| None | |
+
+## ModelCallRecord
+
+`id`, `task_id`, `agent`, `model_profile`, `provider`, `model`, `endpoint_host`, `input_tokens`,
+`output_tokens`, `cache_read_tokens`, `duration_ms`, `stop_reason`, `structured_output_mode`
+(native or prompted), `estimated_cost_usd` (None when pricing is unknown). Never stores credentials.

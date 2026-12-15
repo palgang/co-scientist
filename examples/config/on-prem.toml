@@ -1,0 +1,23 @@
+# Fully on-premises: no request leaves the network. Literature comes from a local folder
+# of papers (PDF, Markdown or text) indexed with BM25.
+
+[models.local-llama]
+provider = "openai_compatible"
+base_url = "http://gpu-node-1.internal:8000/v1"
+model = "meta-llama/Llama-3.3-70B-Instruct"
+capabilities = { structured_output = "native_json_schema", tool_calling = true, context_window = 131072 }
+
+[models.local-embed]
+provider = "openai_compatible"
+kind = "embedding"
+base_url = "http://gpu-node-1.internal:8001/v1"
+model = "BAAI/bge-m3"
+
+[agents]
+default = "local-llama"
+embedding = "local-embed"
+
+[literature]
+source = "local_corpus"
+fallback = "local_corpus"
+corpus_dir = "/data/papers"

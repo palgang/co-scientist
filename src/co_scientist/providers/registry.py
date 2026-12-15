@@ -1,0 +1,347 @@
+"""Build providers from profiles, check capabilities per agent, and give agents an `AgentLLM`
+that handles structured output, tool loops, telemetry and budget (FR-023 to FR-026)."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import TypeVar
+
+from pydantic import BaseModel, ValidationError
+
+from co_scientist.models.base import AgentName
+from co_scientist.models.model_config import (
+    ModelKind,
+    ModelProfile,
+    ModelSettings,
+    ProviderName,
+    StructuredOutputMode,
+)
+from co_scientist.models.run import LiteratureSourceKind, RunConfiguration
+from co_scientist.models.telemetry import ModelCallRecord
+from co_scientist.providers.base import (
+    Message,
+    ModelProvider,
+    ModelResponse,
+    OutputRequest,
+    ProviderError,
+    RefusalError,
+    SourceRef,
+    StopKind,
+    ToolSpec,
+)
+from co_scientist.providers.structured import (
+    extract_json,
+    prompted_instructions,
+    repair_prompt,
+    strict_schema,
+)
+from co_scientist.providers.tool_loop import ToolExecutor, run_tool_loop
+
+T = TypeVar("T", bound=BaseModel)
+
+MIN_CONTEXT_WINDOW = 8_192
+DEBATE_MIN_CONTEXT = 32_000
+
+LITERATURE_AGENTS = {AgentName.GENERATION, AgentName.REFLECTION}
+
+
+class LiteratureMode(StrEnum):
+    BUILTIN = "builtin"
+    CLIENT_TOOLS = "client_tools"
+    RETRIEVE_THEN_GENERATE = "retrieve_then_generate"
+    NONE = "none"
+
+
+class StructuredMode(StrEnum):
+    NATIVE = "native"
+    JSON_MODE = "json_mode"
+    PROMPTED = "prompted"
+
+
+@dataclass
+class AgentPlan:
+    agent: AgentName
+    profile: str
+    provider: str
+    model: str
+    structured: StructuredMode
+    literature: LiteratureMode
+    literature_source: LiteratureSourceKind
+    debate: bool
+    problems: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+class CapabilityError(Exception):
+    """An agent's model lacks a capability and no fallback exists (CLI exit code 5)."""
+
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("; ".join(problems))
+        self.problems = problems
+
+
+def structured_mode(profile: ModelProfile) -> StructuredMode:
+    mode = profile.capabilities.structured_output
+    if mode == StructuredOutputMode.NATIVE_JSON_SCHEMA:
+        return StructuredMode.NATIVE
+    if mode == StructuredOutputMode.JSON_MODE:
+        return StructuredMode.JSON_MODE
+    return StructuredMode.PROMPTED
+
+
+def plan_agents(config: RunConfiguration) -> dict[AgentName, AgentPlan]:
+    """Resolve each agent's model and the fallbacks it will use (contracts/agents.md)."""
+    plans: dict[AgentName, AgentPlan] = {}
+    lit = config.literature_source
+    for agent in AgentName:
+        name = config.model_for(agent)
+        profile = config.profiles.get(name)
+        if profile is None:
+            plans[agent] = AgentPlan(
+                agent,
+                name,
+                "?",
+                "?",
+                StructuredMode.PROMPTED,
+                LiteratureMode.NONE,
+                LiteratureSourceKind.NONE,
+                False,
+                [f"{agent.value}: unknown model profile {name!r}"],
+            )
+            continue
+        caps = profile.capabilities
+        plan = AgentPlan(
+            agent=agent,
+            profile=name,
+            provider=profile.provider.value,
+            model=profile.model,
+            structured=structured_mode(profile),
+            literature=LiteratureMode.NONE,
+            literature_source=LiteratureSourceKind.NONE,
+            debate=caps.context_window >= DEBATE_MIN_CONTEXT,
+        )
+        if profile.kind != ModelKind.CHAT:
+            plan.problems.append(f"{agent.value}: model {name!r} is an embedding model")
+        if caps.context_window < MIN_CONTEXT_WINDOW:
+            plan.problems.append(
+                f"{agent.value}: model {name!r} context window {caps.context_window} is below "
+                f"the minimum {MIN_CONTEXT_WINDOW}"
+            )
+        if plan.structured != StructuredMode.NATIVE:
+            plan.notes.append(f"structured output: {plan.structured.value} + validation")
+        if agent == AgentName.RANKING and not plan.debate:
+            plan.notes.append("debates fall back to single-turn comparisons (context < 32k)")
+        if agent in LITERATURE_AGENTS and lit.source != LiteratureSourceKind.NONE:
+            source: LiteratureSourceKind = lit.source
+            if source == LiteratureSourceKind.BUILTIN and not caps.builtin_web_search:
+                source = lit.fallback
+                if source == LiteratureSourceKind.NONE:
+                    plan.problems.append(
+                        f"{agent.value}: model {name!r} has no built-in web search and "
+                        "literature.fallback is 'none'"
+                    )
+                else:
+                    plan.notes.append(f"no built-in search: using {source.value}")
+            plan.literature_source = source
+            if source == LiteratureSourceKind.BUILTIN:
+                plan.literature = LiteratureMode.BUILTIN
+            elif source == LiteratureSourceKind.NONE:
+                plan.literature = LiteratureMode.NONE
+            elif caps.tool_calling:
+                plan.literature = LiteratureMode.CLIENT_TOOLS
+            else:
+                plan.literature = LiteratureMode.RETRIEVE_THEN_GENERATE
+                plan.notes.append("no tool calling: retrieve-then-generate")
+        plans[agent] = plan
+    if config.embedding_model is not None:
+        emb = config.profiles.get(config.embedding_model)
+        if emb is None or emb.kind != ModelKind.EMBEDDING:
+            plans[AgentName.PROXIMITY].problems.append(
+                f"proximity: embedding model {config.embedding_model!r} is missing or not an "
+                "embedding profile"
+            )
+    return plans
+
+
+def check_capabilities(config: RunConfiguration) -> dict[AgentName, AgentPlan]:
+    plans = plan_agents(config)
+    problems = [p for plan in plans.values() for p in plan.problems]
+    if problems:
+        raise CapabilityError(problems)
+    return plans
+
+
+def build_provider(profile: ModelProfile) -> ModelProvider:
+    if profile.provider == ProviderName.ANTHROPIC:
+        from co_scientist.providers.anthropic_provider import AnthropicProvider
+
+        return AnthropicProvider(profile)
+    if profile.provider == ProviderName.OPENAI_COMPATIBLE:
+        from co_scientist.providers.openai_compatible import OpenAICompatibleProvider
+
+        return OpenAICompatibleProvider(profile)
+    from co_scientist.providers.gemini_provider import GeminiProvider
+
+    return GeminiProvider(profile)
+
+
+ProviderFactory = Callable[[ModelProfile], ModelProvider]
+
+
+class ProviderRegistry:
+    """One provider instance per profile, created on first use."""
+
+    def __init__(
+        self, profiles: dict[str, ModelProfile], factory: ProviderFactory | None = None
+    ) -> None:
+        self.profiles = profiles
+        self._factory = factory
+        self._providers: dict[str, ModelProvider] = {}
+
+    def get(self, profile_name: str) -> ModelProvider:
+        if profile_name not in self._providers:
+            factory = self._factory or build_provider
+            self._providers[profile_name] = factory(self.profiles[profile_name])
+        return self._providers[profile_name]
+
+    async def aclose(self) -> None:
+        for provider in self._providers.values():
+            await provider.aclose()
+        self._providers.clear()
+
+
+CallRecorder = Callable[[ModelCallRecord], None]
+
+
+@dataclass
+class StructuredResult[T: BaseModel]:
+    value: T
+    sources: list[SourceRef]
+    responses: list[ModelResponse]
+    model: str
+
+
+class InvalidOutputError(ProviderError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message, retryable=True)
+
+
+class AgentLLM:
+    """The model access one agent task gets: its provider, settings and telemetry."""
+
+    def __init__(
+        self,
+        agent: AgentName,
+        profile: ModelProfile,
+        provider: ModelProvider,
+        settings: ModelSettings,
+        recorder: CallRecorder,
+        run_id: str | None = None,
+        task_id: str | None = None,
+    ) -> None:
+        self.agent = agent
+        self.profile = profile
+        self.provider = provider
+        self.settings = settings
+        self.recorder = recorder
+        self.run_id = run_id
+        self.task_id = task_id
+        self.mode = structured_mode(profile)
+
+    def _record(self, response: ModelResponse, duration_ms: int) -> None:
+        usage = response.usage
+        pricing = self.profile.pricing
+        cost = (
+            pricing.cost(usage.input_tokens, usage.output_tokens, usage.cache_read_tokens)
+            if pricing
+            else None
+        )
+        self.recorder(
+            ModelCallRecord(
+                run_id=self.run_id,
+                task_id=self.task_id,
+                agent=self.agent,
+                model_profile=self.profile.name,
+                provider=self.profile.provider.value,
+                model=response.model or self.profile.model,
+                endpoint_host=self.provider.endpoint_host,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                cache_read_tokens=usage.cache_read_tokens,
+                duration_ms=duration_ms,
+                stop_reason=response.stop.value,
+                structured_output_mode=self.mode.value,
+                dropped_settings=response.dropped_settings,
+                estimated_cost_usd=cost,
+            )
+        )
+
+    async def structured(
+        self,
+        system: str,
+        user: str,
+        schema: type[T],
+        tools: Sequence[ToolSpec] = (),
+        executors: dict[str, ToolExecutor] | None = None,
+    ) -> StructuredResult[T]:
+        json_schema = strict_schema(schema)
+        output: OutputRequest | None = None
+        full_system = system
+        if self.mode == StructuredMode.NATIVE:
+            output = OutputRequest(
+                name=schema.__name__, json_schema=json_schema, mode="native_json_schema"
+            )
+        else:
+            full_system = system + prompted_instructions(json_schema)
+            if self.mode == StructuredMode.JSON_MODE:
+                output = OutputRequest(
+                    name=schema.__name__, json_schema=json_schema, mode="json_mode"
+                )
+        responses: list[ModelResponse] = []
+
+        def hook(response: ModelResponse, duration_ms: int) -> None:
+            responses.append(response)
+            self._record(response, duration_ms)
+
+        messages = [Message(role="user", text=user)]
+        final, history = await run_tool_loop(
+            self.provider,
+            full_system,
+            messages,
+            list(tools),
+            executors or {},
+            self.settings,
+            output,
+            hook,
+        )
+        self._raise_on_refusal(final)
+        sources = [s for r in responses for s in r.sources]
+        try:
+            value = schema.model_validate(extract_json(final.text))
+        except (ValueError, ValidationError) as exc:
+            history = [*history, final.as_message(self.provider.name)]
+            history.append(Message(role="user", text=repair_prompt(str(exc)[:2000])))
+            started = time.monotonic()
+            repaired = await self.provider.complete(full_system, history, [], self.settings, output)
+            hook(repaired, int((time.monotonic() - started) * 1000))
+            self._raise_on_refusal(repaired)
+            try:
+                value = schema.model_validate(extract_json(repaired.text))
+            except (ValueError, ValidationError) as exc2:
+                raise InvalidOutputError(
+                    f"{self.agent.value}: model output did not match {schema.__name__}: {exc2}"
+                ) from exc2
+            final = repaired
+        return StructuredResult(
+            value=value, sources=sources, responses=responses, model=final.model
+        )
+
+    def _raise_on_refusal(self, response: ModelResponse) -> None:
+        if response.stop == StopKind.REFUSAL:
+            raise RefusalError(
+                f"{self.agent.value}: model declined"
+                + (f" ({response.stop_detail})" if response.stop_detail else "")
+            )

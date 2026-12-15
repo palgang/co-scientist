@@ -1,0 +1,81 @@
+"""Reflection agent (FR-006)."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from co_scientist.agents.base import AgentContext, AgentResult, load_prompt
+from co_scientist.models.hypothesis import Hypothesis
+from co_scientist.models.review import Review, Reviewer, ReviewKind, ReviewVerdict
+from co_scientist.models.telemetry import AgentTask
+
+PROMPTS = {ReviewKind.INITIAL: "reflection_initial", ReviewKind.FULL: "reflection_full"}
+
+
+class ReviewScores(BaseModel):
+    correctness: int = Field(ge=1, le=5)
+    novelty: int = Field(ge=1, le=5)
+    quality: int = Field(ge=1, le=5)
+    testability: int = Field(ge=1, le=5)
+    safety: int = Field(ge=1, le=5)
+
+
+class ReviewOutput(BaseModel):
+    scores: ReviewScores
+    verdict: Literal["pass", "fail", "unsafe"]
+    critique: str
+    unsupported_claims: list[str] = Field(default_factory=list)
+    citations: list[str] = Field(default_factory=list)
+
+
+class ReflectionAgent:
+    async def run(self, task: AgentTask, ctx: AgentContext) -> AgentResult:
+        kind = ReviewKind(task.payload.get("kind", ReviewKind.INITIAL.value))
+        if kind not in PROMPTS:
+            raise ValueError(f"review kind {kind.value!r} is not supported yet")
+        hypothesis = ctx.memory.get(Hypothesis, str(task.payload["hypothesis_id"]))
+        prompt = load_prompt(PROMPTS[kind])
+        tools: list = []  # type: ignore[type-arg]
+        executors: dict = {}  # type: ignore[type-arg]
+        sources_block = ""
+        if kind == ReviewKind.FULL:
+            tools, executors, sources_block = await ctx.literature_kit(
+                hypothesis.title or hypothesis.summary[:300]
+            )
+        system = prompt.render(
+            goal=ctx.goal.describe(),
+            criteria=ctx.criteria,
+            feedback=ctx.feedback_block,
+            hypothesis=hypothesis.render(),
+            sources=sources_block,
+        )
+        result = await ctx.llm.structured(
+            system, "Write the review now.", ReviewOutput, tools, executors
+        )
+        ctx.collector.add_all(result.sources)
+        out = result.value
+        resolved, _dropped = ctx.collector.resolve(out.citations)
+        critique = out.critique
+        if out.unsupported_claims:
+            critique += "\n\nUnsupported claims:\n" + "\n".join(
+                f"- {c}" for c in out.unsupported_claims
+            )
+        verdict = ReviewVerdict(out.verdict)
+        if out.scores.safety <= 1 and verdict != ReviewVerdict.UNSAFE:
+            verdict = ReviewVerdict.UNSAFE
+        review = Review(
+            run_id=ctx.run.id,
+            hypothesis_id=hypothesis.id,
+            reviewer=Reviewer.REFLECTION,
+            kind=kind,
+            scores=out.scores.model_dump(),
+            verdict=verdict,
+            critique=critique,
+            source_ids=resolved,
+            model=result.model,
+        )
+        return AgentResult(
+            reviews=[review], sources=list(ctx.collector.records.values()), notes=list(ctx.notes)
+        )

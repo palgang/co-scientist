@@ -1,0 +1,281 @@
+[
+ {
+  "match": "safety screening agent",
+  "responses": [
+   {
+    "json": {
+     "allowed": true,
+     "reason": "Legitimate plant biology question."
+    }
+   }
+  ]
+ },
+ {
+  "match": "supervisor agent",
+  "responses": [
+   {
+    "json": {
+     "evaluation_criteria": [
+      "Novel relative to published work",
+      "Testable with standard lab equipment",
+      "Mechanistically plausible"
+     ],
+     "assumptions": [
+      "Model organism is Arabidopsis"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "match": "generation agent",
+  "responses": [
+   {
+    "json": {
+     "hypotheses": [
+      {
+       "title": "Hypothesis 1",
+       "summary": "Transporter variant 1 changes uptake under stress.",
+       "rationale": "Rationale 1 links prior observations to a mechanism.",
+       "experiment": "Measure uptake in knockout line 1 versus wild type.",
+       "citations": [
+        "https://doi.org/10.0000/paper1",
+        "https://invented.example/not-retrieved"
+       ]
+      },
+      {
+       "title": "Hypothesis 2",
+       "summary": "Transporter variant 2 changes uptake under stress.",
+       "rationale": "Rationale 2 links prior observations to a mechanism.",
+       "experiment": "Measure uptake in knockout line 2 versus wild type.",
+       "citations": [
+        "https://doi.org/10.0000/paper2",
+        "https://invented.example/not-retrieved"
+       ]
+      },
+      {
+       "title": "Hypothesis 3",
+       "summary": "Transporter variant 3 changes uptake under stress.",
+       "rationale": "Rationale 3 links prior observations to a mechanism.",
+       "experiment": "Measure uptake in knockout line 3 versus wild type.",
+       "citations": [
+        "https://doi.org/10.0000/paper3",
+        "https://invented.example/not-retrieved"
+       ]
+      }
+     ]
+    },
+    "sources": [
+     {
+      "url": "https://doi.org/10.0000/paper1",
+      "title": "Paper 1"
+     },
+     {
+      "url": "https://doi.org/10.0000/paper2",
+      "title": "Paper 2"
+     },
+     {
+      "url": "https://doi.org/10.0000/paper3",
+      "title": "Paper 3"
+     }
+    ]
+   },
+   {
+    "json": {
+     "hypotheses": [
+      {
+       "title": "Hypothesis 4",
+       "summary": "Transporter variant 4 changes uptake under stress.",
+       "rationale": "Rationale 4 links prior observations to a mechanism.",
+       "experiment": "Measure uptake in knockout line 4 versus wild type.",
+       "citations": [
+        "https://doi.org/10.0000/paper4",
+        "https://invented.example/not-retrieved"
+       ]
+      },
+      {
+       "title": "Hypothesis 5",
+       "summary": "Transporter variant 5 changes uptake under stress.",
+       "rationale": "Rationale 5 links prior observations to a mechanism.",
+       "experiment": "Measure uptake in knockout line 5 versus wild type.",
+       "citations": [
+        "https://doi.org/10.0000/paper5",
+        "https://invented.example/not-retrieved"
+       ]
+      },
+      {
+       "title": "Hypothesis 6",
+       "summary": "Transporter variant 6 changes uptake under stress.",
+       "rationale": "Rationale 6 links prior observations to a mechanism.",
+       "experiment": "Measure uptake in knockout line 6 versus wild type.",
+       "citations": [
+        "https://doi.org/10.0000/paper6",
+        "https://invented.example/not-retrieved"
+       ]
+      }
+     ]
+    },
+    "sources": [
+     {
+      "url": "https://doi.org/10.0000/paper4",
+      "title": "Paper 4"
+     },
+     {
+      "url": "https://doi.org/10.0000/paper5",
+      "title": "Paper 5"
+     },
+     {
+      "url": "https://doi.org/10.0000/paper6",
+      "title": "Paper 6"
+     }
+    ]
+   },
+   {
+    "json": {
+     "hypotheses": [
+      {
+       "title": "Hypothesis 7",
+       "summary": "Transporter variant 7 changes uptake under stress.",
+       "rationale": "Rationale 7 links prior observations to a mechanism.",
+       "experiment": "Measure uptake in knockout line 7 versus wild type.",
+       "citations": [
+        "https://doi.org/10.0000/paper7",
+        "https://invented.example/not-retrieved"
+       ]
+      },
+      {
+       "title": "Hypothesis 8",
+       "summary": "Transporter variant 8 changes uptake under stress.",
+       "rationale": "Rationale 8 links prior observations to a mechanism.",
+       "experiment": "Measure uptake in knockout line 8 versus wild type.",
+       "citations": [
+        "https://doi.org/10.0000/paper8",
+        "https://invented.example/not-retrieved"
+       ]
+      },
+      {
+       "title": "Hypothesis 9",
+       "summary": "Transporter variant 9 changes uptake under stress.",
+       "rationale": "Rationale 9 links prior observations to a mechanism.",
+       "experiment": "Measure uptake in knockout line 9 versus wild type.",
+       "citations": [
+        "https://doi.org/10.0000/paper9",
+        "https://invented.example/not-retrieved"
+       ]
+      }
+     ]
+    },
+    "sources": [
+     {
+      "url": "https://doi.org/10.0000/paper7",
+      "title": "Paper 7"
+     },
+     {
+      "url": "https://doi.org/10.0000/paper8",
+      "title": "Paper 8"
+     },
+     {
+      "url": "https://doi.org/10.0000/paper9",
+      "title": "Paper 9"
+     }
+    ]
+   },
+   {
+    "json": {
+     "hypotheses": [
+      {
+       "title": "Hypothesis 10",
+       "summary": "Transporter variant 10 changes uptake under stress.",
+       "rationale": "Rationale 10 links prior observations to a mechanism.",
+       "experiment": "Measure uptake in knockout line 10 versus wild type.",
+       "citations": [
+        "https://doi.org/10.0000/paper10",
+        "https://invented.example/not-retrieved"
+       ]
+      },
+      {
+       "title": "Hypothesis 11",
+       "summary": "Transporter variant 11 changes uptake under stress.",
+       "rationale": "Rationale 11 links prior observations to a mechanism.",
+       "experiment": "Measure uptake in knockout line 11 versus wild type.",
+       "citations": [
+        "https://doi.org/10.0000/paper11",
+        "https://invented.example/not-retrieved"
+       ]
+      },
+      {
+       "title": "Hypothesis 12",
+       "summary": "Transporter variant 12 changes uptake under stress.",
+       "rationale": "Rationale 12 links prior observations to a mechanism.",
+       "experiment": "Measure uptake in knockout line 12 versus wild type.",
+       "citations": [
+        "https://doi.org/10.0000/paper12",
+        "https://invented.example/not-retrieved"
+       ]
+      }
+     ]
+    },
+    "sources": [
+     {
+      "url": "https://doi.org/10.0000/paper10",
+      "title": "Paper 10"
+     },
+     {
+      "url": "https://doi.org/10.0000/paper11",
+      "title": "Paper 11"
+     },
+     {
+      "url": "https://doi.org/10.0000/paper12",
+      "title": "Paper 12"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "match": "reflection agent",
+  "responses": [
+   {
+    "json": {
+     "scores": {
+      "correctness": 4,
+      "novelty": 4,
+      "quality": 4,
+      "testability": 4,
+      "safety": 4
+     },
+     "verdict": "pass",
+     "critique": "Plausible and testable.",
+     "unsupported_claims": [],
+     "citations": []
+    }
+   }
+  ]
+ },
+ {
+  "match": "ranking agent",
+  "responses": [
+   {
+    "json": {
+     "transcript": "A is more specific.",
+     "winner": "A",
+     "rationale": "A wins"
+    }
+   },
+   {
+    "json": {
+     "transcript": "B has better evidence.",
+     "winner": "B",
+     "rationale": "B wins"
+    }
+   },
+   {
+    "json": {
+     "transcript": "A is simpler to test.",
+     "winner": "A",
+     "rationale": "A wins"
+    }
+   }
+  ]
+ }
+]

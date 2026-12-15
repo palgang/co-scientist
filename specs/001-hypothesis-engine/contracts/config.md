@@ -1,0 +1,97 @@
+# Contract: Model Configuration (`co-scientist.toml`)
+
+Model choices live in a TOML file: `--config PATH`, else `./co-scientist.toml`, else
+`~/.config/co-scientist/config.toml`. The file declares named **model profiles** and assigns them to
+agents. Field meanings are in [data-model.md](../data-model.md) (`ModelProfile`,
+`AgentModelAssignment`). Credentials are never written in the file: a profile names the
+environment variable that holds its key (`api_key_env`); the Anthropic adapter also accepts the
+SDK's standard credential chain.
+
+## Example: mixed hosted and on-premises
+
+```toml
+[models.opus]
+provider = "anthropic"
+model = "claude-opus-5-5"
+defaults = { effort = "high" }
+
+[models.sonnet]
+provider = "anthropic"
+model = "claude-sonnet-5-5"
+defaults = { effort = "medium" }
+
+[models.local-llama]                  # on-prem vLLM server
+provider = "openai_compatible"
+base_url = "http://gpu-node-1.internal:8000/v1"
+model = "meta-llama/Llama-3.3-70B-Instruct"
+api_key_env = "VLLM_API_KEY"          # optional for servers without auth
+capabilities = { structured_output = "native_json_schema", tool_calling = true, context_window = 131072 }
+# no pricing: cost is reported as unknown; token and time budgets still apply
+
+[models.ollama-qwen]                  # workstation Ollama
+provider = "openai_compatible"
+base_url = "http://localhost:11434/v1"
+model = "qwen3:32b"
+capabilities = { structured_output = "json_mode", tool_calling = true, context_window = 32768 }
+
+[models.local-embed]
+provider = "openai_compatible"
+kind = "embedding"
+base_url = "http://gpu-node-1.internal:8001/v1"
+model = "BAAI/bge-m3"
+
+[agents]
+default = "opus"                      # used by any agent not listed below
+embedding = "local-embed"             # Proximity embeddings; omit for TF-IDF
+
+[agents.generation]
+model = "opus"
+effort = "high"
+
+[agents.reflection]
+model = "opus"
+
+[agents.ranking]                      # many matches: cheaper model
+model = "sonnet"
+
+[agents.proximity]
+model = "local-llama"
+
+[agents.evolution]
+model = "local-llama"
+
+[literature]
+source = "builtin"                    # builtin | scholarly_api | local_corpus | none
+```
+
+## Example: fully on-premises (air-gapped)
+
+```toml
+[models.local-llama]
+provider = "openai_compatible"
+base_url = "http://gpu-node-1.internal:8000/v1"
+model = "meta-llama/Llama-3.3-70B-Instruct"
+capabilities = { structured_output = "native_json_schema", tool_calling = true }
+
+[agents]
+default = "local-llama"
+
+[literature]
+source = "local_corpus"
+corpus_dir = "/data/papers"
+```
+
+## Rules
+
+- Every agent resolves to exactly one chat profile: its own assignment, else `agents.default`.
+  A missing default with an unassigned agent is a config error.
+- Unknown keys, unknown profile names, an embedding profile assigned to a chat agent, and a
+  `base_url` without a scheme are config errors reported with file and key.
+- `capabilities` overrides the adapter's defaults for that model. Adapter defaults: `anthropic`
+  declares native structured output, tool calling, built-in web search and effort control;
+  `openai_compatible` declares tool calling and `json_mode` only, so local models are treated
+  conservatively unless the profile says more.
+- CLI overrides for a single run: `--model generation=local-llama` (repeatable) and
+  `--default-model NAME`. The resolved assignment is snapshotted into the run configuration.
+- `co-scientist models check` validates the file, pings each endpoint with a minimal request, and
+  prints each agent's resolved model, capabilities and the fallbacks it will use.
