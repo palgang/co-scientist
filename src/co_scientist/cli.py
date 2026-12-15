@@ -6,6 +6,7 @@ import asyncio
 import json
 import sys
 from collections.abc import Callable, Coroutine
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, NoReturn, TypeVar
 
@@ -14,6 +15,7 @@ from pydantic import BaseModel, ValidationError
 from rich.console import Console
 from rich.table import Table
 
+from co_scientist import export
 from co_scientist.config import AppConfig, ConfigError, apply_overrides
 from co_scientist.memory.store import NotFoundError
 from co_scientist.models.base import AgentName
@@ -548,6 +550,34 @@ def hypotheses_show(hypothesis_id: str) -> None:
         console.print(f"  {m.format.value} vs {other}: {result}")
     if elo_history:
         console.print(f"\nElo history: {[round(e, 1) for e in elo_history]}")
+
+
+# export -----------------------------------------------------------------------
+class ExportFormat(StrEnum):
+    MD = "md"
+    JSON = "json"
+
+
+@app.command("export")
+def export_run(
+    run_id: str,
+    fmt: Annotated[ExportFormat, typer.Option("--format", help="md or json.")] = ExportFormat.MD,
+    out: Annotated[Path | None, typer.Option("--out", help="Output file path.")] = None,
+) -> None:
+    """Export a run's research overview and ranked hypotheses."""
+    ws = open_workspace()
+    try:
+        data = export.collect(ws.memory, run_id)
+    except NotFoundError as exc:
+        fail(str(exc))
+    text = export.to_json(data) if fmt == ExportFormat.JSON else export.to_markdown(data)
+    path = out or Path(f"{run_id}.{fmt.value}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    if state.json_output:
+        emit({"path": str(path), "format": fmt.value, "hypotheses": len(data.ranked)})
+    else:
+        console.print(str(path))
 
 
 def entrypoint() -> None:  # pragma: no cover

@@ -1,0 +1,147 @@
+"""Evolution agent: refines and combines top-ranked hypotheses (FR-010)."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+from pydantic import BaseModel, Field
+
+from co_scientist.agents.base import AgentContext, AgentResult, load_prompt
+from co_scientist.models.base import AgentName
+from co_scientist.models.hypothesis import Hypothesis, Provenance
+from co_scientist.models.review import Review
+from co_scientist.models.telemetry import AgentTask
+
+
+class Strategy(StrEnum):
+    GROUNDING = "grounding"
+    COHERENCE = "coherence"
+    SIMPLIFICATION = "simplification"
+    OUT_OF_BOX = "out_of_box"
+    COMBINATION = "combination"
+    INSPIRATION = "inspiration"
+
+
+SINGLE_PARENT = {
+    Strategy.GROUNDING: (
+        "Strengthen the evidence. Find literature that supports or undermines each step of the "
+        "mechanism, fix what the evidence contradicts, and make every claim one a reviewer can "
+        "check."
+    ),
+    Strategy.COHERENCE: (
+        "Improve coherence and feasibility. Remove internal contradictions and vague steps, and "
+        "make the proposed experiment something a lab could actually run with the stated "
+        "constraints."
+    ),
+    Strategy.SIMPLIFICATION: (
+        "Simplify. Find the smallest version of this idea that still explains the phenomenon and "
+        "is easier to test, dropping assumptions that carry no weight."
+    ),
+    Strategy.OUT_OF_BOX: (
+        "Think outside the box. Keep the phenomenon but challenge an assumption the parent takes "
+        "for granted, and propose a divergent mechanism that current work overlooks. Being "
+        "unconventional is the point, but it must stay testable."
+    ),
+}
+
+MULTI_PARENT = {
+    Strategy.COMBINATION: (
+        "Combine the parents. Identify the mechanism or framing that unites their strongest parts "
+        "into a single hypothesis that explains more than either alone."
+    ),
+    Strategy.INSPIRATION: (
+        "Use the parents as inspiration. Extract the principle that makes them work and apply it "
+        "to produce a new hypothesis that is not a merge of their content."
+    ),
+}
+
+STRATEGIES = {**SINGLE_PARENT, **MULTI_PARENT}
+
+LITERATURE_STRATEGIES = {Strategy.GROUNDING}
+
+
+class EvolvedDraft(BaseModel):
+    title: str
+    summary: str
+    rationale: str
+    experiment: str
+    citations: list[str] = Field(default_factory=list)
+    change_note: str = ""
+
+
+class EvolutionOutput(BaseModel):
+    hypothesis: EvolvedDraft
+
+
+class EvolutionAgent:
+    async def run(self, task: AgentTask, ctx: AgentContext) -> AgentResult:
+        strategy = Strategy(task.payload.get("strategy", Strategy.GROUNDING.value))
+        parent_ids = [str(i) for i in task.payload.get("parent_ids", [])]
+        parents = [h for h in (ctx.memory.find(Hypothesis, i) for i in parent_ids) if h is not None]
+        if not parents:
+            raise ValueError("evolution needs at least one existing parent hypothesis")
+        if strategy in MULTI_PARENT and len(parents) < 2:
+            raise ValueError(f"strategy {strategy.value!r} needs at least two parents")
+        prompt = load_prompt(
+            "evolution_combine" if strategy in MULTI_PARENT else "evolution_improve"
+        )
+        reviews = [
+            r for r in ctx.memory.list(Review, run_id=ctx.run.id) if r.hypothesis_id in parent_ids
+        ]
+        reviews_text = (
+            "\n".join(
+                f"- {r.kind.value} ({r.verdict.value}, scores {r.scores}): {r.critique[:600]}"
+                for r in reviews
+            )
+            or "(no reviews)"
+        )
+        tools: list = []  # type: ignore[type-arg]
+        executors: dict = {}  # type: ignore[type-arg]
+        sources_block = ""
+        if strategy in LITERATURE_STRATEGIES:
+            tools, executors, sources_block = await ctx.literature_kit(
+                parents[0].title or parents[0].summary[:300]
+            )
+        system = prompt.render(
+            goal=ctx.goal.describe(),
+            criteria=ctx.criteria,
+            feedback=ctx.feedback_block,
+            strategy=strategy.value,
+            strategy_instruction=STRATEGIES[strategy],
+            parents="\n\n".join(f"[{p.id}]\n{p.render()}" for p in parents),
+            reviews=reviews_text,
+            sources=sources_block,
+        )
+        result = await ctx.llm.structured(
+            system, "Write the evolved hypothesis now.", EvolutionOutput, tools, executors
+        )
+        ctx.collector.add_all(result.sources)
+        draft = result.value.hypothesis
+        resolved, dropped = ctx.collector.resolve(draft.citations)
+        notes = list(ctx.notes)
+        if dropped:
+            notes.append(f"dropped {len(dropped)} unretrieved citation(s) from '{draft.title}'")
+        if draft.change_note:
+            notes.append(f"{strategy.value}: {draft.change_note}")
+        hypothesis = Hypothesis(
+            run_id=ctx.run.id,
+            title=draft.title,
+            summary=draft.summary,
+            rationale=draft.rationale,
+            experiment=draft.experiment,
+            citations=resolved,
+            provenance=Provenance(
+                agent=AgentName.EVOLUTION,
+                method=f"evolve:{strategy.value}",
+                parent_ids=[p.id for p in parents],
+                source_ids=resolved,
+                model_profile=ctx.llm.profile.name,
+                provider=ctx.llm.profile.provider.value,
+                model=result.model,
+                prompt_version=prompt.version,
+                task_id=task.id,
+            ),
+        )
+        return AgentResult(
+            hypotheses=[hypothesis], sources=list(ctx.collector.records.values()), notes=notes
+        )

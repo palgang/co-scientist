@@ -11,7 +11,13 @@ from co_scientist.models.hypothesis import Hypothesis
 from co_scientist.models.review import Review, Reviewer, ReviewKind, ReviewVerdict
 from co_scientist.models.telemetry import AgentTask
 
-PROMPTS = {ReviewKind.INITIAL: "reflection_initial", ReviewKind.FULL: "reflection_full"}
+PROMPTS = {
+    ReviewKind.INITIAL: "reflection_initial",
+    ReviewKind.FULL: "reflection_full",
+    ReviewKind.DEEP_VERIFICATION: "reflection_deep",
+}
+
+GROUNDED_KINDS = {ReviewKind.FULL, ReviewKind.DEEP_VERIFICATION}
 
 
 class ReviewScores(BaseModel):
@@ -40,7 +46,7 @@ class ReflectionAgent:
         tools: list = []  # type: ignore[type-arg]
         executors: dict = {}  # type: ignore[type-arg]
         sources_block = ""
-        if kind == ReviewKind.FULL:
+        if kind in GROUNDED_KINDS:
             tools, executors, sources_block = await ctx.literature_kit(
                 hypothesis.title or hypothesis.summary[:300]
             )

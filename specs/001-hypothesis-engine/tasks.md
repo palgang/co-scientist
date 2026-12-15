@@ -104,18 +104,18 @@ in later prompts, and an overview.
 
 ### Tests
 
-- [ ] T046 [P] [US2] Contract tests for Proximity, Evolution and Meta-review I/O schemas in `tests/contract/test_agents_us2.py`
-- [ ] T047 [P] [US2] Integration test: three-iteration run in `tests/integration/test_us2_evolution.py`
+- [x] T046 [P] [US2] Contract tests for Proximity, Evolution and Meta-review I/O schemas in `tests/contract/test_agents_us2.py`
+- [x] T047 [P] [US2] Integration test: three-iteration run in `tests/integration/test_us2_evolution.py`
 
 ### Implementation
 
-- [ ] T048 [P] [US2] Implement similarity backends (embedding profile via `RunConfiguration.embedding_model`, model-judged, TF-IDF) in `src/co_scientist/similarity.py`
-- [ ] T049 [US2] Implement Proximity agent producing `Cluster.member_ids` and `Cluster.duplicate_pairs` in `src/co_scientist/agents/proximity.py`
-- [ ] T050 [US2] Implement Evolution agent (six strategies; parents recorded in `Provenance.parent_ids`) in `src/co_scientist/agents/evolution.py` and `src/co_scientist/prompts/evolution_*.md`
-- [ ] T051 [US2] Implement Meta-review agent (`MetaReview.kind` feedback and overview, `MetaReview.directions`) in `src/co_scientist/agents/meta_review.py` and `src/co_scientist/prompts/meta_review_*.md`
-- [ ] T052 [US2] Extend Supervisor: iterations, adaptive agent mix, feedback injection, convergence stop, overview on stop in `src/co_scientist/supervisor/supervisor.py`
-- [ ] T053 [US2] Add Reflection deep-verification review kind in `src/co_scientist/agents/reflection.py`
-- [ ] T054 [US2] Implement Markdown and JSON export with overview in `src/co_scientist/export.py` and `export` command in `src/co_scientist/cli.py`
+- [x] T048 [P] [US2] Implement similarity backends (embedding profile via `RunConfiguration.embedding_model`, model-judged, TF-IDF) in `src/co_scientist/similarity.py`
+- [x] T049 [US2] Implement Proximity agent producing `Cluster.member_ids` and `Cluster.duplicate_pairs` in `src/co_scientist/agents/proximity.py`
+- [x] T050 [US2] Implement Evolution agent (six strategies; parents recorded in `Provenance.parent_ids`) in `src/co_scientist/agents/evolution.py` and `src/co_scientist/prompts/evolution_*.md`
+- [x] T051 [US2] Implement Meta-review agent (`MetaReview.kind` feedback and overview, `MetaReview.directions`) in `src/co_scientist/agents/meta_review.py` and `src/co_scientist/prompts/meta_review_*.md`
+- [x] T052 [US2] Extend Supervisor: iterations, adaptive agent mix, feedback injection, convergence stop, overview on stop in `src/co_scientist/supervisor/supervisor.py`
+- [x] T053 [US2] Add Reflection deep-verification review kind in `src/co_scientist/agents/reflection.py`
+- [x] T054 [US2] Implement Markdown and JSON export with overview in `src/co_scientist/export.py` and `export` command in `src/co_scientist/cli.py`
 
 ---
 

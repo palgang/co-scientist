@@ -35,6 +35,7 @@ uv run co-scientist run plan <goal-id> --budget-cost 5 --max-iterations 1
 uv run co-scientist run start <run-id> --follow
 uv run co-scientist hypotheses list <run-id>
 uv run co-scientist hypotheses show <hypothesis-id>
+uv run co-scientist export <run-id> --format md --out results.md
 ```
 
 ## Configuring models per agent

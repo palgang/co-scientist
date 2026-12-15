@@ -27,6 +27,10 @@ ULIDs (sortable by creation time). Every record has `created_at`; mutable record
 | elo_k | int | Default 32 |
 | debate_top_k | int | Default 10 |
 | convergence_window | int | Default 30 matches |
+| hypotheses_per_iteration | int | Default 10, min 1 |
+| min_matches_per_hypothesis | int | Default 3, min 1 |
+| evolved_per_iteration | int | Default 3; evolved hypotheses added per iteration (0 disables evolution) |
+| deep_verification_top_k | int | Default 3; top-ranked hypotheses that get a deep-verification review each iteration |
 | default_model | str | Model profile name used by agents without an assignment |
 | agent_models | dict[AgentName, AgentModelAssignment] | Per-agent override; see below |
 | embedding_model | str \| None | Embedding profile for Proximity; None = TF-IDF |

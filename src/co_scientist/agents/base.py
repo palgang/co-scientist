@@ -18,10 +18,11 @@ from co_scientist.models.hypothesis import Hypothesis
 from co_scientist.models.review import Review
 from co_scientist.models.run import Run
 from co_scientist.models.telemetry import AgentTask, SourceRecord
-from co_scientist.models.tournament import TournamentMatch
+from co_scientist.models.tournament import Cluster, MetaReview, TournamentMatch
 from co_scientist.providers.base import LiteratureSource, ToolSpec
 from co_scientist.providers.registry import AgentLLM, AgentPlan, LiteratureMode
 from co_scientist.providers.tool_loop import ToolExecutor
+from co_scientist.similarity import SimilarityBackend, TfidfSimilarity
 
 _FRONT_MATTER = re.compile(r"^---\s*\nversion:\s*(?P<version>\S+)\s*\n---\s*\n", re.MULTILINE)
 
@@ -54,6 +55,7 @@ class AgentContext:
     plan: AgentPlan
     literature: LiteratureSource | None
     collector: SourceCollector
+    similarity: SimilarityBackend = field(default_factory=TfidfSimilarity)
     feedback: str = ""
     max_literature_results: int = 5
     notes: list[str] = field(default_factory=list)
@@ -98,6 +100,8 @@ class AgentResult(BaseModel):
     hypotheses: list[Hypothesis] = Field(default_factory=list)
     reviews: list[Review] = Field(default_factory=list)
     matches: list[TournamentMatch] = Field(default_factory=list)
+    clusters: list[Cluster] = Field(default_factory=list)
+    meta_reviews: list[MetaReview] = Field(default_factory=list)
     sources: list[SourceRecord] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 

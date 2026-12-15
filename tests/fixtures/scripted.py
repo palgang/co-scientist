@@ -30,12 +30,14 @@ class ScriptedScientist:
         self.use_literature_tool = use_literature_tool
         self.refuse_goal_words = refuse_goal_words
         self.calls: list[str] = []
+        self.prompts: list[tuple[str, str]] = []  # (agent, system prompt)
 
     def reply(
         self, system: str, tool_names: list[str], tool_results: list[str], last_user: str
     ) -> Reply:
         agent = self._agent(system)
         self.calls.append(agent)
+        self.prompts.append((agent, system))
         if agent == "safety":
             refuse = any(w in system.lower() for w in self.refuse_goal_words)
             return Reply(json.dumps({"allowed": not refuse, "reason": "scripted screen"}))
@@ -116,6 +118,39 @@ class ScriptedScientist:
                     }
                 )
             )
+        if agent == "proximity":
+            groups = len(re.findall(r"^Group \d+:", system, flags=re.M))
+            labels = [{"group": g, "label": f"Direction {g}"} for g in range(groups)]
+            return Reply(json.dumps({"labels": labels}))
+        if agent == "evolution":
+            n = next(self.counter)
+            return Reply(
+                json.dumps(
+                    {
+                        "hypothesis": {
+                            "title": f"Hypothesis {n}",
+                            "summary": f"Evolved mechanism {n}.",
+                            "rationale": f"Refines its parents ({n}).",
+                            "experiment": f"Rescue experiment {n}.",
+                            "citations": source_ids[:1],
+                            "change_note": "scripted evolution",
+                        }
+                    }
+                )
+            )
+        if agent == "meta_review_feedback":
+            return Reply(json.dumps({"content": "Prefer mechanisms with a direct assay."}))
+        if agent == "meta_review_overview":
+            ids = list(dict.fromkeys(re.findall(r"\b(hyp_[0-9A-Z]+)\b", system)))
+            direction = {
+                "title": "Transport mechanisms",
+                "summary": "The leading hypotheses share a transport mechanism.",
+                "hypothesis_ids": ids[:2] + ["hyp_UNKNOWN"],
+                "next_experiments": ["Knock-down of the transporter"],
+            }
+            return Reply(
+                json.dumps({"content": "Scripted research overview.", "directions": [direction]})
+            )
         return Reply("OK")
 
     @staticmethod
@@ -126,6 +161,10 @@ class ScriptedScientist:
             ("generation agent", "generation"),
             ("reflection agent", "reflection"),
             ("ranking agent", "ranking"),
+            ("proximity agent", "proximity"),
+            ("evolution agent", "evolution"),
+            ("distill what the other agents", "meta_review_feedback"),
+            ("research overview a scientist", "meta_review_overview"),
         ):
             if key in system:
                 return name
