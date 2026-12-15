@@ -1,0 +1,63 @@
+[project]
+name = "co-scientist"
+version = "0.1.0"
+description = "Multi-agent AI research partner: generate, debate and evolve research hypotheses"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "anthropic>=2.21",
+    "openai>=1.60",
+    "httpx>=0.27",
+    "pydantic>=2.9",
+    "typer>=0.12",
+    "rich>=13.7",
+    "scikit-learn>=1.5",
+    "rank-bm25>=0.2.2",
+    "pypdf>=5.0",
+]
+
+[project.optional-dependencies]
+gemini = ["google-genai>=1.0"]
+
+[project.scripts]
+co-scientist = "co_scientist.cli:app"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.8",
+    "mypy>=1.13",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/co_scientist"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["live: calls real model APIs or servers; skipped unless --live is given"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = [".specify"]   # vendored Spec Kit scripts
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "ASYNC"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src/co_scientist"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["rank_bm25", "sklearn.*", "google.*", "pypdf"]
+ignore_missing_imports = true

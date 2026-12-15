@@ -4,18 +4,81 @@ An open implementation of a multi-agent AI research partner, based on Google Dee
 [Co-Scientist](https://deepmind.google/blog/co-scientist-a-multi-agent-ai-partner-to-accelerate-research/)
 design (paper: Gottweis et al., *Towards an AI co-scientist*, arXiv:2502.18864). A supervisor
 coordinates Generation, Reflection, Ranking, Proximity, Evolution and Meta-review agents that turn a
-scientist's research goal into ranked, grounded, testable hypotheses. Each agent's model is configurable, across
-hosted providers (Claude by default, OpenAI, Gemini) and self-hosted on-premises models.
+scientist's research goal into ranked, grounded, testable hypotheses.
+
+Each agent's model is configurable, across hosted providers (Claude by default, OpenAI, Gemini) and
+self-hosted on-premises models.
+
+> Hypotheses this system produces are proposals for a scientist to review, never validated results.
+
+## Status
+
+The first feature, [`001-hypothesis-engine`](specs/001-hypothesis-engine/spec.md), is implemented
+through User Story 1 (the MVP): safety-screened goals, hypothesis generation grounded in literature,
+peer review, and an Elo tournament, driven from a CLI. User Stories 2 to 4 (the evolution and
+meta-review loop, scientist steering, live status) are specified and queued in
+[`tasks.md`](specs/001-hypothesis-engine/tasks.md).
+
+## Quickstart
+
+```bash
+uv sync --all-extras
+uv run ruff check . && uv run mypy && uv run pytest    # offline, deterministic
+
+# Models: Claude for every agent by default. See docs/models.md to change this.
+ant auth login            # or export ANTHROPIC_API_KEY=...
+uv run co-scientist models check
+
+uv run co-scientist goal new "Explain stress-induced nutrient uptake in plants" \
+  --constraint "Experiments must be feasible in a standard wet lab"
+uv run co-scientist run plan <goal-id> --budget-cost 5 --max-iterations 1
+uv run co-scientist run start <run-id> --follow
+uv run co-scientist hypotheses list <run-id>
+uv run co-scientist hypotheses show <hypothesis-id>
+```
+
+## Configuring models per agent
+
+Model choices live in `co-scientist.toml`: named profiles, assigned per agent.
+
+```toml
+[models.opus]
+provider = "anthropic"
+model = "claude-opus-5-5"
+
+[models.local-llama]                      # any OpenAI-compatible server
+provider = "openai_compatible"
+base_url = "http://gpu-node-1.internal:8000/v1"
+model = "meta-llama/Llama-3.3-70B-Instruct"
+
+[agents]
+default = "opus"
+
+[agents.ranking]
+model = "local-llama"
+```
+
+Ready-made files are in [`examples/config/`](examples/config/) (mixed hosted/on-prem, and a fully
+air-gapped setup), and [`docs/models.md`](docs/models.md) explains providers, capability fallbacks
+and cost reporting.
+
+## How it works
+
+- **Supervisor** turns the goal into a run configuration (criteria, budget, models) and drives agent
+  tasks through a persisted queue with bounded concurrency; runs resume after an interruption.
+- **Generation** proposes hypotheses by literature exploration and simulated debate.
+- **Reflection** peer-reviews each one for correctness, novelty, quality, testability and safety.
+- **Ranking** runs an Elo tournament: single-turn comparisons, and multi-turn debates at the top.
+- Everything is persisted in SQLite: hypotheses with full provenance, reviews, matches, retrieved
+  sources and every model call with its tokens, duration and cost.
 
 ## Spec-driven development
 
 This repository uses [GitHub Spec Kit](https://github.com/github/spec-kit).
 
 - Constitution: [`.specify/memory/constitution.md`](.specify/memory/constitution.md)
-- Feature specs: [`specs/`](specs/), starting with
-  [`001-hypothesis-engine`](specs/001-hypothesis-engine/spec.md)
+- Feature specs: [`specs/`](specs/)
 - Claude Code skills: `/speckit-specify`, `/speckit-clarify`, `/speckit-plan`, `/speckit-tasks`,
   `/speckit-analyze`, `/speckit-implement` (in `.claude/skills/`)
 
-Status: specification stage. Implementation follows
-[`specs/001-hypothesis-engine/tasks.md`](specs/001-hypothesis-engine/tasks.md) once the spec is approved.
+Changes start from the spec: update it, re-plan, regenerate tasks, then implement.

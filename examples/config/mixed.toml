@@ -1,0 +1,46 @@
+# Mixed hosted and on-premises models: Claude for the reasoning-heavy agents, a local
+# model for the high-volume tournament, local embeddings for clustering.
+# Copy to ./co-scientist.toml and adjust the endpoints.
+
+[models.opus]
+provider = "anthropic"
+model = "claude-opus-5-5"
+defaults = { effort = "high" }
+
+[models.sonnet]
+provider = "anthropic"
+model = "claude-sonnet-5-5"
+defaults = { effort = "medium" }
+
+[models.local-llama]
+# Any OpenAI-compatible server: vLLM, SGLang, Ollama, LM Studio, llama.cpp, TGI, LocalAI.
+provider = "openai_compatible"
+base_url = "http://gpu-node-1.internal:8000/v1"
+model = "meta-llama/Llama-3.3-70B-Instruct"
+api_key_env = "VLLM_API_KEY"               # omit for servers without auth
+capabilities = { structured_output = "native_json_schema", tool_calling = true, context_window = 131072 }
+# No pricing: cost is reported as unknown; token and time budgets still apply.
+
+[models.local-embed]
+provider = "openai_compatible"
+kind = "embedding"
+base_url = "http://gpu-node-1.internal:8001/v1"
+model = "BAAI/bge-m3"
+
+[agents]
+default = "opus"
+embedding = "local-embed"
+
+[agents.generation]
+model = "opus"
+effort = "high"
+
+[agents.ranking]
+model = "local-llama"
+
+[agents.proximity]
+model = "local-llama"
+
+[literature]
+source = "builtin"           # Claude's built-in web search
+fallback = "scholarly_api"   # used by agents whose model has no built-in search
