@@ -90,7 +90,8 @@ class EvolutionAgent:
         ]
         reviews_text = (
             "\n".join(
-                f"- {r.kind.value} ({r.verdict.value}, scores {r.scores}): {r.critique[:600]}"
+                f"- [{r.hypothesis_id}] {r.kind.value} ({r.verdict.value}, "
+                f"scores {r.scores}): {r.critique[:600]}"
                 for r in reviews
             )
             or "(no reviews)"

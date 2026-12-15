@@ -498,7 +498,17 @@ class Supervisor:
 
     def _matches_satisfied(self, state: _RunState, pool: list[Hypothesis]) -> bool:
         need = state.run.config.min_matches_per_hypothesis
-        return all(h.matches_played >= need for h in pool)
+        ids = {h.id for h in pool}
+        blocked: dict[str, set[str]] = {h.id: {h.id} for h in pool}
+        for cluster in self.memory.list(Cluster, run_id=state.run.id):
+            for a, b in cluster.duplicate_pairs:
+                if a in blocked and b in ids:
+                    blocked[a].add(b)
+                if b in blocked and a in ids:
+                    blocked[b].add(a)
+        # A hypothesis whose only possible opponents are itself and flagged duplicates can
+        # never be matched, so it cannot hold up the quota.
+        return all(h.matches_played >= need or blocked[h.id] >= ids for h in pool)
 
     def _start_tasks(
         self, state: _RunState, in_flight: dict[asyncio.Task[AgentResult], AgentTask]
@@ -630,7 +640,8 @@ class Supervisor:
     def _apply_match(self, state: _RunState, match: TournamentMatch) -> None:
         a = self.memory.get(Hypothesis, match.a_id)
         b = self.memory.get(Hypothesis, match.b_id)
-        if HypothesisStatus.WITHHELD in (a.status, b.status):
+        inactive = {HypothesisStatus.WITHHELD, HypothesisStatus.REJECTED}
+        if a.status in inactive or b.status in inactive:
             return
         initial = float(state.run.config.elo_initial)
         before = (a.elo or initial, b.elo or initial)

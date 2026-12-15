@@ -99,7 +99,7 @@ or `completed`.
 | experiment | str | Proposed validation experiment |
 | citations | list[str] | SourceRecord ids only (FR-020) |
 | author | enum: agent, scientist | |
-| status | enum | new → reviewed → ranked; new/reviewed → rejected; any → withheld |
+| status | enum | new → reviewed → ranked; new/reviewed/ranked → rejected (deep verification can reject a ranked hypothesis); any → withheld |
 | elo | float \| None | Set when first ranked |
 | matches_played | int | |
 | cluster_id | str \| None | |

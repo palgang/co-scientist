@@ -44,13 +44,19 @@ def collect(memory: ContextMemory, run_id: str) -> RunExport:
     run = memory.get(Run, run_id)
     goal = memory.get(ResearchGoal, run.goal_id)
     hyps = memory.list(Hypothesis, run_id=run_id)
+    # FR-021: withheld hypotheses are kept out of exports entirely, and so is any
+    # review or match transcript that refers to one.
+    withheld = {h.id for h in hyps if h.status == HypothesisStatus.WITHHELD}
+    visible = [h for h in hyps if h.id not in withheld]
     ranked = sorted(
-        (h for h in hyps if h.status == HypothesisStatus.RANKED),
+        (h for h in visible if h.status == HypothesisStatus.RANKED),
         key=lambda h: (-(h.elo or 0.0), h.id),
     )
-    other = [h for h in hyps if h.status != HypothesisStatus.RANKED]
+    other = [h for h in visible if h.status != HypothesisStatus.RANKED]
     reviews: dict[str, list[Review]] = {}
     for review in memory.list(Review, run_id=run_id):
+        if review.hypothesis_id in withheld:
+            continue
         reviews.setdefault(review.hypothesis_id, []).append(review)
     sources = {s.id: s for s in memory.list(SourceRecord, run_id=run_id)}
     metas = memory.list(MetaReview, run_id=run_id)
@@ -61,7 +67,11 @@ def collect(memory: ContextMemory, run_id: str) -> RunExport:
         ranked=ranked,
         other=other,
         reviews=reviews,
-        matches=memory.list(TournamentMatch, run_id=run_id),
+        matches=[
+            m
+            for m in memory.list(TournamentMatch, run_id=run_id)
+            if m.a_id not in withheld and m.b_id not in withheld
+        ],
         sources=sources,
         clusters=memory.list(Cluster, run_id=run_id),
         overview=overviews[-1] if overviews else None,
