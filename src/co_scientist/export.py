@@ -73,7 +73,11 @@ def collect(memory: ContextMemory, run_id: str) -> RunExport:
             if m.a_id not in withheld and m.b_id not in withheld
         ],
         sources=sources,
-        clusters=memory.list(Cluster, run_id=run_id),
+        clusters=[
+            c
+            for c in memory.list(Cluster, run_id=run_id)
+            if not any(m in withheld for m in c.member_ids)
+        ],
         overview=overviews[-1] if overviews else None,
         feedback=[m for m in metas if m.kind != OVERVIEW],
     )
@@ -86,7 +90,11 @@ def to_json(data: RunExport) -> str:
     payload = {
         "notice": UNVERIFIED_NOTE,
         "run": data.run.model_dump(mode="json"),
-        "goal": data.goal.model_dump(mode="json"),
+        # seed_hypotheses can hold a scientist's raw seed text, including one later
+        # withheld; visible hypotheses are exported separately, so drop it (FR-021).
+        "goal": {
+            k: v for k, v in data.goal.model_dump(mode="json").items() if k != "seed_hypotheses"
+        },
         "overview": data.overview.model_dump(mode="json") if data.overview else None,
         "hypotheses": [
             {

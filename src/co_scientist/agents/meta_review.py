@@ -53,14 +53,21 @@ class MetaReviewAgent:
         raise ValueError(f"unknown meta-review kind {kind!r}")
 
     async def _feedback(self, task: AgentTask, ctx: AgentContext, iteration: int) -> AgentResult:
-        reviews = ctx.memory.list(Review, run_id=ctx.run.id)[-MAX_ITEMS:]
-        matches = ctx.memory.list(TournamentMatch, run_id=ctx.run.id)[-MAX_ITEMS:]
+        hyps = ctx.memory.list(Hypothesis, run_id=ctx.run.id)
+        # FR-021: withheld hypotheses' critiques and debates must not flow into feedback,
+        # which is injected into later prompts and exported.
+        withheld = {h.id for h in hyps if h.status == HypothesisStatus.WITHHELD}
+        reviews = [
+            r for r in ctx.memory.list(Review, run_id=ctx.run.id) if r.hypothesis_id not in withheld
+        ][-MAX_ITEMS:]
+        matches = [
+            m
+            for m in ctx.memory.list(TournamentMatch, run_id=ctx.run.id)
+            if m.a_id not in withheld and m.b_id not in withheld
+        ][-MAX_ITEMS:]
         if not reviews and not matches:
             return AgentResult(notes=["meta-review: nothing to summarize yet"])
-        titles = {
-            h.id: (h.title or h.summary[:80])
-            for h in ctx.memory.list(Hypothesis, run_id=ctx.run.id)
-        }
+        titles = {h.id: (h.title or h.summary[:80]) for h in hyps if h.id not in withheld}
         reviews_text = "\n".join(
             f"- [{titles.get(r.hypothesis_id, r.hypothesis_id)}] {r.kind.value} "
             f"({r.verdict.value}, scores {r.scores}): {r.critique[:500]}"
