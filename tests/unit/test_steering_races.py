@@ -137,9 +137,7 @@ def test_rejecting_a_hypothesis_drops_its_queued_work(tmp_path) -> None:  # type
     control = steering.mark(memory, h.id, ScientistMark.REJECTED)
 
     assert "queued task(s) dropped" in (control.outcome or "")
-    surviving = [
-        t for t in memory.list(AgentTask, run_id=run.id) if t.status == TaskStatus.QUEUED
-    ]
+    surviving = [t for t in memory.list(AgentTask, run_id=run.id) if t.status == TaskStatus.QUEUED]
     for task in surviving:
         assert h.id not in {str(task.payload.get(k)) for k in ("hypothesis_id", "a_id", "b_id")}
     assert len(surviving) == 2

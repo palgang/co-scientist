@@ -173,9 +173,7 @@ def request_pause(memory: ContextMemory, run_id: str) -> RunControl:
     with memory.transaction():
         run = memory.get(Run, run_id)
         if run.status != RunStatus.RUNNING:
-            raise SteeringError(
-                f"run {run.id} is {run.status.value}; only a running run can pause"
-            )
+            raise SteeringError(f"run {run.id} is {run.status.value}; only a running run can pause")
         control = RunControl(run_id=run.id, action=ControlAction.PAUSE)
         memory.put(control)
         return control
