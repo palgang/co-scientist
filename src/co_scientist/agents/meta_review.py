@@ -38,6 +38,15 @@ class OverviewOutput(BaseModel):
     directions: list[DirectionDraft] = Field(default_factory=list)
 
 
+class StalePromptError(Exception):
+    """A hypothesis was withheld while the model was writing about the run.
+
+    The prompt was built from a snapshot, and prose generated from a stale snapshot cannot be
+    filtered afterwards by id. The result is thrown away and the task is retried, which is the
+    only way to keep FR-021 without holding a lock across the model call.
+    """
+
+
 def _withheld(ctx: AgentContext, hyps: list[Hypothesis] | None = None) -> set[str]:
     """Every hypothesis this agent must not write about (FR-021).
 
@@ -54,6 +63,15 @@ def _withheld(ctx: AgentContext, hyps: list[Hypothesis] | None = None) -> set[st
         if r.verdict == ReviewVerdict.UNSAFE
     }
     return withheld
+
+
+def _check_snapshot(ctx: AgentContext, withheld: set[str]) -> None:
+    """Fail if anything was withheld while the model was writing."""
+    now = _withheld(ctx)
+    if now - withheld:
+        raise StalePromptError(
+            f"{len(now - withheld)} hypothesis(es) were withheld while this was being written"
+        )
 
 
 def _ranked(ctx: AgentContext, withheld: set[str] | None = None) -> list[Hypothesis]:
@@ -152,6 +170,7 @@ class MetaReviewAgent:
             "Write the feedback now.",
             FeedbackOutput,
         )
+        _check_snapshot(ctx, withheld)
         meta = MetaReview(
             run_id=ctx.run.id,
             iteration=iteration,
@@ -202,6 +221,7 @@ class MetaReviewAgent:
             "Write the research overview now.",
             OverviewOutput,
         )
+        _check_snapshot(ctx, withheld)
         known = {h.id for h in ranked}
         notes: list[str] = []
         directions: list[ResearchDirection] = []

@@ -198,8 +198,12 @@ sequence — check, write the hypothesis, queue its review — and takes the sam
 hypothesis is never stranded on a run that has ended.
 
 The overview is written outside that lock, because it calls a model and a transaction must not
-be held across network I/O; an unsafe review is applied before it starts, and the export is the
-second line of defence for anything written in between.
+be held across network I/O. Two things follow. A meta-review prompt is a snapshot, so a
+hypothesis can be withheld while the model is writing; the agent re-reads the withheld set when
+the call returns and throws the result away if it grew, because prose generated from a stale
+snapshot cannot be filtered by id afterwards. And a hypothesis can be added during that same
+window; the terminal transaction closes any hypothesis still awaiting its first review, with a
+reason, rather than leaving it looking like a contender on a run that will never execute again.
 
 | Field | Type | Notes |
 |---|---|---|

@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from co_scientist.agents.base import Agent, AgentContext, AgentResult, load_prompt
 from co_scientist.agents.evolution import MULTI_PARENT, EvolutionAgent, Strategy
 from co_scientist.agents.generation import GenerationAgent
-from co_scientist.agents.meta_review import FEEDBACK, OVERVIEW, MetaReviewAgent
+from co_scientist.agents.meta_review import FEEDBACK, OVERVIEW, MetaReviewAgent, StalePromptError
 from co_scientist.agents.proximity import ProximityAgent
 from co_scientist.agents.ranking import RankingAgent
 from co_scientist.agents.reflection import ReflectionAgent
@@ -821,10 +821,35 @@ class Supervisor:
         # can pause a run that is ending.
         with self.memory.transaction():
             self._apply_controls(state, finishing=True)
+            self._close_unreviewed(state)
             state.run.transition(status, message)
             state.run.stop_reason = reason
             self.memory.put(state.run)
         self.on_event(f"run {status.value}: {message}")
+
+    def _close_unreviewed(self, state: _RunState) -> None:
+        """Close work the scientist added while the run was finishing.
+
+        The overview is written outside the terminal lock, because it calls a model, so a
+        hypothesis can be added during it. A finished run never executes again, and a
+        hypothesis nobody will ever review cannot compete, so it is closed here with a reason
+        rather than left looking like a contender for good. This runs inside the terminal
+        transaction, so nothing can be added after it.
+        """
+        pending = [
+            t
+            for t in state.queue.tasks(TaskStatus.QUEUED)
+            if t.agent == AgentName.REFLECTION and t.payload.get("hypothesis_id")
+        ]
+        for task in pending:
+            hypothesis = self.memory.find(Hypothesis, str(task.payload["hypothesis_id"]))
+            if hypothesis is None or hypothesis.status != HypothesisStatus.NEW:
+                continue
+            reason = "the run finished before this hypothesis could be reviewed"
+            state.queue.fail(task, reason, retryable=False)
+            hypothesis.transition(HypothesisStatus.REJECTED, reason)
+            self.memory.put(hypothesis)
+            self.on_event(f"{hypothesis.id}: {reason}")
 
     async def _write_overview(self, state: _RunState) -> None:
         """The research overview is produced from whatever exists, even on a spent budget
@@ -843,11 +868,28 @@ class Supervisor:
         )
         self.memory.put(task)
         state.queue.claim(task)
-        try:
-            result = await self.agents[AgentName.META_REVIEW].run(task, self._context(state, task))
-        except Exception as exc:  # a missing overview must not hide the run's results
-            state.queue.fail(task, f"{type(exc).__name__}: {exc}", retryable=False)
-            self.on_event(f"meta-review: could not write the research overview ({exc})")
+        result = None
+        # A hypothesis withheld while the model was writing makes the result unusable, since
+        # prose cannot be filtered by id afterwards. Writing it again from a fresh snapshot is
+        # the fix; if the scientist keeps flagging hypotheses, the run finishes without an
+        # overview rather than publishing one that may describe a withheld mechanism.
+        for attempt in range(3):
+            try:
+                result = await self.agents[AgentName.META_REVIEW].run(
+                    task, self._context(state, task)
+                )
+                break
+            except StalePromptError as exc:
+                self.on_event(f"meta-review: {exc}; writing the overview again")
+                if attempt == 2:
+                    state.queue.fail(task, f"{type(exc).__name__}: {exc}", retryable=False)
+                    self.on_event("meta-review: gave up on the research overview")
+                    return
+            except Exception as exc:  # a missing overview must not hide the run's results
+                state.queue.fail(task, f"{type(exc).__name__}: {exc}", retryable=False)
+                self.on_event(f"meta-review: could not write the research overview ({exc})")
+                return
+        if result is None:
             return
         for meta in result.meta_reviews:
             self.memory.put(meta)
