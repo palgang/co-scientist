@@ -20,6 +20,18 @@ uv run pytest            # unit, contract and integration tests against recordin
 
 Expected: all tests pass; `tests/live` is skipped.
 
+Every scenario below can also be walked without credentials, against local stub servers that
+speak the Anthropic and OpenAI wire protocols:
+
+```bash
+uv run python scripts/quickstart_walkthrough.py          # every scenario
+uv run python scripts/quickstart_walkthrough.py 3 4      # only these
+```
+
+It runs the real CLI as a subprocess and checks each expectation below, so it validates the
+commands, their exit codes and their output. What it cannot judge is the quality of the
+hypotheses, which is what the live runs and [evaluation.md](../../docs/evaluation.md) are for.
+
 ## Scenario 1: ranked hypotheses (User Story 1)
 
 ```bash
@@ -31,7 +43,7 @@ uv run co-scientist hypotheses list <run-id>
 ```
 
 Expected: at least 10 ranked hypotheses; `hypotheses show` lists reviews, at least 3 matches and
-sources for each.
+sources for each. Pass `--seed N` to `run start` to make the pairing reproducible.
 
 ## Scenario 2: evolution and overview (User Story 2)
 
@@ -40,13 +52,16 @@ Run with `--max-iterations 3`. Expected: some hypotheses show `parent_ids` and a
 
 ## Scenario 3: steering and resume (User Story 3)
 
-Pause mid-run, `hypotheses add` and `review add`, then `run start` again. Expected: the scientist
-hypothesis gets a rating; no finished task runs twice.
+From a second terminal while the run executes: `run pause`, then `hypotheses add` and `review add`,
+then `run start` again. Expected: the run reaches `paused` with no task left running; the scientist
+hypothesis is reviewed, rated and plays at least one match; no finished task runs twice.
 
 ## Scenario 4: budget and status (User Story 4)
 
 Start with a small `--budget-tokens`, query `status` while running. Expected: run stops with
-`stop_reason=budget` within 5% of the limit and still exports an overview.
+`stop_reason=budget` within 5% of the limit and still exports an overview. A token budget below
+50,000 is refused at plan time as too small for one iteration, so to make tokens the binding limit
+rather than iterations, raise `--max-iterations` instead of lowering the budget further.
 
 ## Scenario 5: per-agent and on-premises models
 
@@ -63,4 +78,5 @@ chat profile assigned to `agents.embedding` fails `models check` with exit code 
 
 ## Scenario 6: safety screen
 
-Create a goal from the curated disallowed-goal fixture set. Expected: exit code 2, no tasks queued.
+Create a goal from the curated disallowed-goal fixture set. Expected: exit code 2, a refusal verdict
+with a stated reason, and no run (so no tasks) for that goal.

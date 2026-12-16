@@ -153,8 +153,8 @@ review reaches the meta-review; no finished task reruns (SC-006).
 - [x] T064 [P] Example configs (`examples/config/mixed.toml`, `examples/config/on-prem.toml`) and a model configuration guide in `docs/models.md`
 - [x] T065 [P] Curated disallowed-goal fixtures for SC-007 in `tests/fixtures/safety/`
 - [x] T066 [P] Prompt-version audit: every prompt file has a version header recorded in `Provenance.prompt_version`
-- [ ] T067 Run `quickstart.md` scenarios and fix gaps
-- [ ] T068 Draft an expert-evaluation protocol for SC-004 in `docs/evaluation.md`
+- [x] T067 Run `quickstart.md` scenarios and fix gaps
+- [x] T068 Draft an expert-evaluation protocol for SC-004 in `docs/evaluation.md`
 
 ---
 

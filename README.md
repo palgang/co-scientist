@@ -111,6 +111,22 @@ and cost reporting.
 - Everything is persisted in SQLite: hypotheses with full provenance, reviews, matches, retrieved
   sources and every model call with its tokens, duration and cost.
 
+## Does it actually help?
+
+The engine's mechanical claims are checked by the test suite and by the quickstart walkthrough,
+which drives the real CLI against local stub servers so every scenario can be run without
+credentials:
+
+```bash
+uv run python scripts/quickstart_walkthrough.py
+```
+
+Whether the loop produces *better science* than asking the same model once is a separate question
+that no test can settle. [`docs/evaluation.md`](docs/evaluation.md) is the pre-registered protocol
+for putting it to domain experts: blinded side-by-side comparisons, a fixed analysis, and a
+published result whether it passes or fails. It has not been run yet, so the repository makes no
+claim about hypothesis quality.
+
 ## Spec-driven development
 
 This repository uses [GitHub Spec Kit](https://github.com/github/spec-kit).
