@@ -76,7 +76,8 @@ uv run co-scientist status <run-id> --top 10
 ```
 
 It shows the leaderboard, each configured budget limit with what is used and what is left, and the
-task counts per agent, plus how many model calls were made and how many failed. Every completion
+task counts per agent, plus how many model calls were made, how many failed, and how they divide
+between the agents. Every completion
 call an agent makes is recorded with its agent, task, model, endpoint host, token counts, duration
 and estimated cost (none when the profile has no pricing, as with a local model), so a run's cost
 can be audited afterwards. A failed call is recorded too, with its error and no cost.
@@ -106,6 +107,7 @@ model = "meta-llama/Llama-3.3-70B-Instruct"
 
 [agents]
 default = "opus"
+similarity = "auto"                       # or embeddings, model_judged, tf_idf
 
 [agents.ranking]
 model = "local-llama"
@@ -123,8 +125,9 @@ and cost reporting.
 - **Reflection** peer-reviews each one for correctness, novelty, quality, testability and safety.
 - **Ranking** runs an Elo tournament: single-turn comparisons, and multi-turn debates at the top.
 - **Proximity** clusters the hypotheses by similarity, so near-duplicates do not crowd the
-  tournament and the overview can report distinct directions. It uses embeddings when an embedding
-  profile is configured, and TF-IDF otherwise.
+  tournament and the overview can report distinct directions. Closeness is measured by embeddings
+  when an embedding profile is configured, by TF-IDF otherwise, or by the model itself with
+  `similarity = "model_judged"` — see [`docs/models.md`](docs/models.md).
 - **Evolution** improves the leaders and the scientist's own picks: sharpening a hypothesis,
   combining two, or taking a deliberately out-of-box angle. Every child keeps its parents, so
   `hypotheses show` traces where an idea came from.

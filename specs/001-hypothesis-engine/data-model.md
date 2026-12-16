@@ -33,7 +33,8 @@ ULIDs (sortable by creation time). Every record has `created_at`; mutable record
 | deep_verification_top_k | int | Default 3; top-ranked hypotheses that get a deep-verification review each iteration |
 | default_model | str | Model profile name used by agents without an assignment |
 | agent_models | dict[AgentName, AgentModelAssignment] | Per-agent override; see below |
-| embedding_model | str \| None | Embedding profile for Proximity; None = TF-IDF |
+| embedding_model | str \| None | Embedding profile for Proximity |
+| similarity | enum: auto, embeddings, model_judged, tf_idf | How Proximity measures closeness; `auto` = embeddings when one is configured, else TF-IDF |
 | literature_source | enum: builtin, scholarly_api, local_corpus, none | Plus source settings |
 
 ## ModelProfile
@@ -164,6 +165,20 @@ status and need no control.
 ## Cluster
 
 `id`, `run_id`, `member_ids` (list[str]), `label` (str), `duplicate_pairs` (list[tuple[str, str]]).
+
+Three similarity backends feed the same single-link clustering: embeddings, model-judged pairwise
+scoring, and TF-IDF. The capability check resolves which one a run uses and records it on the
+Proximity agent's plan, so `models check` states it before a run starts.
+
+Model-judged scoring exists because lexical overlap is a poor proxy for whether two hypotheses
+propose the same mechanism, and not every deployment has an embedding endpoint. The model scores
+every pair in one structured call, through the Proximity agent's own recorded caller, so those calls
+are audited and counted against the budget like any other. The model never decides the groups: its
+scores go through the same thresholds as any other backend, so a bad answer cannot produce a grouping
+the thresholds would not. A pool larger than one prompt can carry, a provider failure, or an answer
+that leaves pairs unscored all fall back to TF-IDF and say so in the run's notes — a missing pair
+would otherwise read as "unrelated" and let a near-duplicate through. `auto` never resolves to
+model-judged, so similarity costs model calls only when a configuration asks for it by name.
 
 ## MetaReview
 

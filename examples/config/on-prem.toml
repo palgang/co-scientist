@@ -16,6 +16,9 @@ model = "BAAI/bge-m3"
 [agents]
 default = "local-llama"
 embedding = "local-embed"
+# With an embedding endpoint, "auto" uses it. Without one, "model_judged" has the local chat model
+# score the pairs instead, which reads mechanisms better than TF-IDF's lexical overlap.
+similarity = "auto"
 
 [literature]
 source = "local_corpus"

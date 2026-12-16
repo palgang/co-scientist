@@ -1,8 +1,8 @@
 """Similarity backends for the Proximity agent (research.md R8).
 
-Two backends, chosen by the capability check: embeddings from a configured embedding profile, and
-TF-IDF as the dependency-free default. The model names the resulting clusters; it does not decide
-which hypotheses belong together.
+Three backends, chosen by the capability check: embeddings from a configured embedding profile,
+model-judged pairwise scoring for small pools, and TF-IDF as the dependency-free default. Only the
+embedding and model-judged backends cost model calls; which one a run uses is `agents.similarity`.
 """
 
 from __future__ import annotations
@@ -11,8 +11,15 @@ import math
 from collections.abc import Sequence
 from typing import Protocol
 
+from pydantic import BaseModel, Field
+
 from co_scientist.models.hypothesis import Hypothesis
-from co_scientist.providers.base import ModelProvider
+from co_scientist.providers.base import ModelProvider, ProviderError
+from co_scientist.providers.registry import InvalidOutputError, StructuredResult
+
+# The model judges every pair, so the call grows with the square of the pool. Above this many
+# hypotheses the model-judged backend hands over to its fallback instead of writing a huge prompt.
+MAX_JUDGED_POOL = 16
 
 # Cosine similarity at or above this threshold puts two hypotheses in one cluster.
 CLUSTER_THRESHOLD = 0.55
@@ -25,6 +32,23 @@ class SimilarityBackend(Protocol):
 
     async def similarities(self, hypotheses: Sequence[Hypothesis]) -> list[list[float]]:
         """A symmetric matrix of pairwise similarities in [0, 1], 1.0 on the diagonal."""
+
+
+class StructuredCaller(Protocol):
+    """The part of `AgentLLM` this module needs: one structured call, recorded and metered."""
+
+    async def structured(
+        self, system: str, user: str, schema: type[PairScores]
+    ) -> StructuredResult[PairScores]: ...
+
+
+class PairScore(BaseModel):
+    pair: int
+    score: float = Field(ge=0.0, le=1.0)
+
+
+class PairScores(BaseModel):
+    scores: list[PairScore] = Field(default_factory=list)
 
 
 def _text(h: Hypothesis) -> str:
@@ -70,6 +94,85 @@ class EmbeddingSimilarity:
             return []
         vectors = await self.provider.embed([_text(h) for h in hypotheses])
         return [[cosine(a, b) for b in vectors] for a in vectors]
+
+
+class ModelJudgedSimilarity:
+    """Pairwise similarity judged by the Proximity agent's own model.
+
+    Lexical overlap is a poor proxy for whether two hypotheses propose the same mechanism, and not
+    every deployment has an embedding endpoint. This backend asks the model instead, scoring every
+    pair in one structured call so the cost is one call per clustering, not one per pair.
+
+    The model judges; it never decides the groups. The scores go through the same agglomerative
+    clustering as every other backend, so a model that returns nonsense cannot invent a grouping
+    that the thresholds would not produce.
+
+    It falls back to `fallback` — TF-IDF unless told otherwise — for a pool too large to judge in
+    one prompt, and for any model failure, because clustering is on the path of every iteration and
+    must not take a run down with it. `name` reports what was actually used.
+    """
+
+    def __init__(
+        self,
+        llm: StructuredCaller,
+        goal: str,
+        fallback: SimilarityBackend | None = None,
+        max_pool: int = MAX_JUDGED_POOL,
+    ) -> None:
+        self.llm = llm
+        self.goal = goal
+        self.fallback: SimilarityBackend = fallback or TfidfSimilarity()
+        self.max_pool = max_pool
+        self.name = "model-judged"
+        self.notes: list[str] = []
+
+    def _identity(self, n: int) -> list[list[float]]:
+        return [[1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
+
+    async def _delegate(self, hypotheses: Sequence[Hypothesis], why: str) -> list[list[float]]:
+        self.name = self.fallback.name
+        self.notes.append(f"model-judged similarity gave way to {self.fallback.name}: {why}")
+        return await self.fallback.similarities(hypotheses)
+
+    async def similarities(self, hypotheses: Sequence[Hypothesis]) -> list[list[float]]:
+        if not hypotheses:
+            return []
+        n = len(hypotheses)
+        if n > self.max_pool:
+            return await self._delegate(
+                hypotheses, f"{n} hypotheses is more than the {self.max_pool} it judges in one call"
+            )
+
+        pairs = [(i, j) for i in range(n) for j in range(i + 1, n)]
+        listed = "\n\n".join(
+            f"[{i}] {h.title or h.summary[:120]}\n{h.summary}" for i, h in enumerate(hypotheses)
+        )
+        asked = "\n".join(f"{k}: [{i}] vs [{j}]" for k, (i, j) in enumerate(pairs))
+        # Imported here: `agents.base` reads this module, so importing it at module scope cycles.
+        from co_scientist.agents.base import load_prompt
+
+        prompt = load_prompt("proximity_similarity")
+        try:
+            result = await self.llm.structured(
+                prompt.render(goal=self.goal, hypotheses=listed, pairs=asked),
+                "Score every pair now.",
+                PairScores,
+            )
+        except (InvalidOutputError, ProviderError) as exc:
+            return await self._delegate(hypotheses, str(exc))
+
+        scored = {entry.pair: entry.score for entry in result.value.scores}
+        missing = [k for k in range(len(pairs)) if k not in scored]
+        if missing:
+            # A partial answer would silently read as "those pairs are unrelated", which would let
+            # near-duplicates through; the fallback scores every pair.
+            return await self._delegate(
+                hypotheses, f"{len(missing)} of {len(pairs)} pairs were not scored"
+            )
+        matrix = self._identity(n)
+        for k, (i, j) in enumerate(pairs):
+            matrix[i][j] = matrix[j][i] = scored[k]
+        return matrix
 
 
 def cluster_from_similarities(

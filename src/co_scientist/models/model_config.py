@@ -21,6 +21,19 @@ class ModelKind(StrEnum):
     EMBEDDING = "embedding"
 
 
+class SimilarityMethod(StrEnum):
+    """How the Proximity agent measures how close two hypotheses are.
+
+    `auto` is embeddings when an embedding profile is configured and TF-IDF otherwise, so a run
+    never spends model calls on similarity unless it was asked to.
+    """
+
+    AUTO = "auto"
+    EMBEDDINGS = "embeddings"
+    MODEL_JUDGED = "model_judged"
+    TF_IDF = "tf_idf"
+
+
 class StructuredOutputMode(StrEnum):
     NATIVE_JSON_SCHEMA = "native_json_schema"
     JSON_MODE = "json_mode"
