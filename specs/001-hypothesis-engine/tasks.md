@@ -141,9 +141,9 @@ review reaches the meta-review; no finished task reruns (SC-006).
 **Independent test**: `status` mid-run shows leaderboard, budget and task counts; each call has a
 `ModelCallRecord`.
 
-- [ ] T060 [P] [US4] Integration test for status and budget stop in `tests/integration/test_us4_status.py`
-- [ ] T061 [US4] Persist `ModelCallRecord` for every call from every adapter (all fields in data-model.md; `estimated_cost_usd` None when `ModelProfile.pricing` is unknown) in `src/co_scientist/providers/registry.py` and `src/co_scientist/memory/sqlite_store.py`
-- [ ] T062 [US4] Implement `status` command with leaderboard and budget view (rich) in `src/co_scientist/cli.py`
+- [x] T060 [P] [US4] Integration test for status and budget stop in `tests/integration/test_us4_status.py`
+- [x] T061 [US4] Persist `ModelCallRecord` for every call from every adapter (all fields in data-model.md; `estimated_cost_usd` None when `ModelProfile.pricing` is unknown) in `src/co_scientist/providers/registry.py` and `src/co_scientist/memory/sqlite_store.py`
+- [x] T062 [US4] Implement `status` command with leaderboard and budget view (rich) in `src/co_scientist/cli.py`
 
 ---
 

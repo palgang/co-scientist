@@ -25,7 +25,7 @@ from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus, Scienti
 from co_scientist.models.model_config import ModelKind, ModelSettings
 from co_scientist.models.review import Review, ReviewVerdict
 from co_scientist.models.run import Budget, Run, RunStatus
-from co_scientist.models.telemetry import SourceRecord
+from co_scientist.models.telemetry import AgentTask, ModelCallRecord, SourceRecord, TaskStatus
 from co_scientist.models.tournament import TournamentMatch
 from co_scientist.providers.base import Message, ProviderError
 from co_scientist.providers.registry import (
@@ -461,6 +461,134 @@ def run_pause(run_id: str) -> None:
             f"Pause requested for run {run_id}: it pauses once its in-flight tasks finish. "
             "Resume with `co-scientist run start`."
         )
+
+
+@app.command("status")
+def status_cmd(
+    run_id: str,
+    top: Annotated[int, typer.Option("--top", help="How many leaders to show.")] = 10,
+) -> None:
+    """Live status: leaderboard, budget used and left, and tasks per agent."""
+    ws = open_workspace()
+    try:
+        run = ws.memory.get(Run, run_id)
+    except NotFoundError as exc:
+        fail(str(exc))
+    hyps = ws.memory.list(Hypothesis, run_id=run.id)
+    leaders = sorted(
+        (h for h in hyps if h.status == HypothesisStatus.RANKED),
+        key=lambda h: (-(h.elo or 0.0), h.id),
+    )[: max(0, top)]
+    tasks = ws.memory.list(AgentTask, run_id=run.id)
+    per_agent: dict[str, dict[str, int]] = {}
+    for task in tasks:
+        row = per_agent.setdefault(task.agent.value, {s.value: 0 for s in TaskStatus})
+        row[task.status.value] += 1
+    calls = ws.memory.list(ModelCallRecord, run_id=run.id)
+    budget = _budget_view(run)
+
+    if state.json_output:
+        emit(
+            {
+                "run": {
+                    "id": run.id,
+                    "status": run.status.value,
+                    "iteration": run.iteration,
+                    "stop_reason": run.stop_reason.value if run.stop_reason else None,
+                    "status_message": run.status_message,
+                },
+                "budget": budget,
+                "leaderboard": [
+                    {
+                        "rank": i + 1,
+                        "id": h.id,
+                        "elo": round(h.elo, 1) if h.elo is not None else None,
+                        "matches": h.matches_played,
+                        "author": h.author.value,
+                        "scientist_mark": h.scientist_mark.value,
+                        "title": h.title or h.summary[:80],
+                    }
+                    for i, h in enumerate(leaders)
+                ],
+                "hypotheses": {
+                    s.value: sum(1 for h in hyps if h.status == s) for s in HypothesisStatus
+                },
+                "tasks": per_agent,
+                "model_calls": {
+                    "total": len(calls),
+                    "failed": sum(1 for c in calls if c.error),
+                    "unknown_cost": run.usage.cost_unknown_calls,
+                },
+            }
+        )
+        return
+
+    console.rule(f"Run {run.id} [{run.status.value}]")
+    if run.status_message:
+        console.print(f"  {run.status_message}")
+    console.print(f"  iteration {run.iteration}" + (f", {len(hyps)} hypotheses" if hyps else ""))
+
+    budget_table = Table("limit", "used", "left")
+    for line in budget:
+        budget_table.add_row(line["limit"], line["used"], line["left"])
+    console.print(budget_table)
+
+    if leaders:
+        board = Table("rank", "elo", "matches", "title")
+        for i, h in enumerate(leaders, start=1):
+            mark = {"preferred": " [*]", "rejected": " [x]"}.get(h.scientist_mark.value, "")
+            board.add_row(
+                str(i),
+                f"{h.elo:.0f}" if h.elo is not None else "-",
+                str(h.matches_played),
+                (h.title or h.summary[:70]) + mark,
+            )
+        console.print(board)
+    else:
+        console.print("  no ranked hypotheses yet")
+
+    if per_agent:
+        task_table = Table("agent", *[s.value for s in TaskStatus])
+        for agent in sorted(per_agent):
+            row = per_agent[agent]
+            task_table.add_row(agent, *[str(row[s.value]) for s in TaskStatus])
+        console.print(task_table)
+    failed_calls = sum(1 for c in calls if c.error)
+    console.print(
+        f"  model calls: {len(calls)}"
+        + (f", {failed_calls} failed" if failed_calls else "")
+        + (
+            f", {run.usage.cost_unknown_calls} with unknown price"
+            if run.usage.cost_unknown_calls
+            else ""
+        )
+    )
+
+
+def _budget_view(run: Run) -> list[dict[str, str]]:
+    """Each configured limit with what is used and what is left."""
+    usage, budget = run.usage, run.config.budget
+    rows: list[dict[str, str]] = []
+
+    def add(name: str, used: float, limit: float | None, fmt: str) -> None:
+        if limit is None:
+            return
+        left = max(0.0, limit - used)
+        rows.append(
+            {
+                "limit": name,
+                "used": fmt.format(used),
+                "left": fmt.format(left),
+                "total": fmt.format(limit),
+                "fraction_used": f"{min(1.0, used / limit):.2f}" if limit else "1.00",
+            }
+        )
+
+    add("tokens", usage.tokens, budget.max_tokens, "{:.0f}")
+    add("cost (USD)", usage.cost_usd, budget.max_cost_usd, "{:.2f}")
+    add("wall clock (s)", usage.elapsed_s, budget.max_wall_clock_s, "{:.0f}")
+    add("iterations", run.iteration, budget.max_iterations, "{:.0f}")
+    return rows
 
 
 # steering ---------------------------------------------------------------------

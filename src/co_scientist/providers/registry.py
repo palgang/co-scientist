@@ -251,6 +251,28 @@ class AgentLLM:
         self.task_id = task_id
         self.mode = structured_mode(profile)
 
+    def _record_error(self, exc: Exception, duration_ms: int) -> None:
+        """A failed call is audited too, so cost and debugging see every attempt (FR-022).
+
+        Token counts are unknown for a failed call, so they stay zero and the cost stays None.
+        """
+        self.recorder(
+            ModelCallRecord(
+                run_id=self.run_id,
+                task_id=self.task_id,
+                agent=self.agent,
+                model_profile=self.profile.name,
+                provider=self.profile.provider.value,
+                model=self.profile.model,
+                endpoint_host=self.provider.endpoint_host,
+                duration_ms=duration_ms,
+                stop_reason="error",
+                structured_output_mode=self.mode.value,
+                estimated_cost_usd=None,
+                error=f"{type(exc).__name__}: {exc}"[:2000],
+            )
+        )
+
     def _record(self, response: ModelResponse, duration_ms: int) -> None:
         usage = response.usage
         pricing = self.profile.pricing
@@ -302,21 +324,31 @@ class AgentLLM:
                 )
         responses: list[ModelResponse] = []
 
+        durations: list[int] = []
+
         def hook(response: ModelResponse, duration_ms: int) -> None:
             responses.append(response)
+            durations.append(duration_ms)
             self._record(response, duration_ms)
 
         messages = [Message(role="user", text=user)]
-        final, history = await run_tool_loop(
-            self.provider,
-            full_system,
-            messages,
-            list(tools),
-            executors or {},
-            self.settings,
-            output,
-            hook,
-        )
+        started_loop = time.monotonic()
+        try:
+            final, history = await run_tool_loop(
+                self.provider,
+                full_system,
+                messages,
+                list(tools),
+                executors or {},
+                self.settings,
+                output,
+                hook,
+            )
+        except ProviderError as exc:
+            # The hook recorded every turn that returned; record the one that failed.
+            elapsed = int((time.monotonic() - started_loop) * 1000)
+            self._record_error(exc, max(0, elapsed - sum(durations)))
+            raise
         self._raise_on_refusal(final)
         sources = [s for r in responses for s in r.sources]
         try:
@@ -325,7 +357,13 @@ class AgentLLM:
             history = [*history, final.as_message(self.provider.name)]
             history.append(Message(role="user", text=repair_prompt(str(exc)[:2000])))
             started = time.monotonic()
-            repaired = await self.provider.complete(full_system, history, [], self.settings, output)
+            try:
+                repaired = await self.provider.complete(
+                    full_system, history, [], self.settings, output
+                )
+            except ProviderError as repair_exc:
+                self._record_error(repair_exc, int((time.monotonic() - started) * 1000))
+                raise
             hook(repaired, int((time.monotonic() - started) * 1000))
             self._raise_on_refusal(repaired)
             try:

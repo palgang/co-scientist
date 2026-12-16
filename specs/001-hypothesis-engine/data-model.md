@@ -182,4 +182,6 @@ A run that is not executing applies them immediately, and drops a stale pause wh
 
 `id`, `task_id`, `agent`, `model_profile`, `provider`, `model`, `endpoint_host`, `input_tokens`,
 `output_tokens`, `cache_read_tokens`, `duration_ms`, `stop_reason`, `structured_output_mode`
-(native or prompted), `estimated_cost_usd` (None when pricing is unknown). Never stores credentials.
+(native or prompted), `estimated_cost_usd` (None when pricing is unknown), `error` (None on
+success; set on a failed call, whose token counts stay zero and whose cost stays None). Never
+stores credentials.

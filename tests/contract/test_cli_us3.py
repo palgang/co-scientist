@@ -191,3 +191,74 @@ def test_steering_rejects_an_unknown_id(tmp_path: Path, fake_providers: None) ->
     missing = invoke(tmp_path, "hypotheses", "mark", "hyp_NOPE", "--preferred")
     assert missing.exit_code == 1
     assert "not found" in missing.output
+
+
+def test_status_before_and_after_a_run(tmp_path: Path, fake_providers: None) -> None:
+    """`status` works on a draft run and reports the leaderboard, budget and tasks after it."""
+    goal = parse(invoke(tmp_path, "goal", "new", "Explain stress-induced nutrient uptake"))
+    run = parse(
+        invoke(
+            tmp_path,
+            "run",
+            "plan",
+            goal["goal_id"],
+            "--max-iterations",
+            "1",
+            "--hypotheses",
+            "12",
+            "--budget-tokens",
+            "900000",
+        )
+    )
+    run_id = run["id"]
+
+    before = parse(invoke(tmp_path, "status", run_id))
+    assert set(before) == {
+        "run",
+        "budget",
+        "leaderboard",
+        "hypotheses",
+        "tasks",
+        "model_calls",
+    }
+    assert before["run"]["status"] == "draft"
+    assert before["leaderboard"] == []
+    assert {line["limit"] for line in before["budget"]} == {"tokens", "iterations"}
+
+    started = parse(invoke(tmp_path, "run", "start", run_id, "--seed", "7"))
+    assert started["status"] == "completed"
+
+    after = parse(invoke(tmp_path, "status", run_id, "--top", "3"))
+    assert after["run"]["status"] == "completed"
+    assert after["run"]["stop_reason"] == "max_iterations"
+    assert len(after["leaderboard"]) == 3
+    assert [row["rank"] for row in after["leaderboard"]] == [1, 2, 3]
+    assert after["leaderboard"][0]["elo"] >= after["leaderboard"][-1]["elo"]
+    assert all(row["matches"] >= 1 for row in after["leaderboard"])
+    assert after["hypotheses"]["ranked"] >= 10
+
+    # Tasks are counted per agent, and every call is audited.
+    assert {"generation", "reflection", "ranking"} <= set(after["tasks"])
+    assert all(counts["running"] == 0 for counts in after["tasks"].values())
+    assert after["model_calls"]["total"] > 0
+    assert after["model_calls"]["failed"] == 0
+
+    # The budget view reports what was used and what is left.
+    tokens = next(line for line in after["budget"] if line["limit"] == "tokens")
+    assert float(tokens["used"]) > 0
+    assert float(tokens["used"]) + float(tokens["left"]) == float(tokens["total"])
+    assert 0.0 < float(tokens["fraction_used"]) <= 1.0
+
+
+def test_status_shows_a_scientist_mark(tmp_path: Path, fake_providers: None) -> None:
+    run_id = planned_run(tmp_path)
+    added = parse(invoke(tmp_path, "hypotheses", "add", run_id, "--summary", "An idea."))
+    parse(invoke(tmp_path, "hypotheses", "mark", added["id"], "--preferred"))
+    counts = parse(invoke(tmp_path, "status", run_id))["hypotheses"]
+    assert counts["new"] == 1
+
+
+def test_status_rejects_an_unknown_run(tmp_path: Path, fake_providers: None) -> None:
+    result = invoke(tmp_path, "status", "run_NOPE")
+    assert result.exit_code == 1
+    assert "not found" in result.output

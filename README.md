@@ -14,10 +14,9 @@ self-hosted on-premises models.
 ## Status
 
 The first feature, [`001-hypothesis-engine`](specs/001-hypothesis-engine/spec.md), is implemented
-through User Story 3: safety-screened goals, hypothesis generation grounded in literature, peer
-review, an Elo tournament, the evolution and meta-review loop, and scientist steering, driven from
-a CLI. User Story 4 (live status and cost) is specified and queued in
-[`tasks.md`](specs/001-hypothesis-engine/tasks.md).
+in full: safety-screened goals, hypothesis generation grounded in literature, peer review, an Elo
+tournament, the evolution and meta-review loop, scientist steering, and live status with a full
+cost audit, driven from a CLI.
 
 ## Quickstart
 
@@ -33,6 +32,7 @@ uv run co-scientist goal new "Explain stress-induced nutrient uptake in plants" 
   --constraint "Experiments must be feasible in a standard wet lab"
 uv run co-scientist run plan <goal-id> --budget-cost 5 --max-iterations 1
 uv run co-scientist run start <run-id> --follow
+uv run co-scientist status <run-id> --top 10
 uv run co-scientist hypotheses list <run-id>
 uv run co-scientist hypotheses show <hypothesis-id>
 uv run co-scientist export <run-id> --format md --out results.md
@@ -52,6 +52,20 @@ uv run co-scientist hypotheses mark <hyp-id> --rejected    # out of the tourname
 uv run co-scientist run pause <run-id>                     # pauses after in-flight tasks finish
 uv run co-scientist run start <run-id>                     # resumes without repeating work
 ```
+
+## Watching a run
+
+`status` works while a run executes and after it stops, in a second terminal:
+
+```bash
+uv run co-scientist status <run-id> --top 10
+```
+
+It shows the leaderboard, each configured budget limit with what is used and what is left, and the
+task counts per agent, plus how many model calls were made and how many failed. Every model call is
+recorded with its agent, task, model, endpoint host, token counts, duration and estimated cost
+(none when the profile has no pricing, as with a local model), so a run's cost can be audited
+afterwards. A failed call is recorded too, with its error.
 
 A hypothesis you add is reviewed first, then competes like any other. Your reviews and marks are
 given to the meta-review agent in their own section, so they are never crowded out by the agents'
