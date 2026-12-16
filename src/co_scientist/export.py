@@ -50,15 +50,20 @@ def collect(memory: ContextMemory, run_id: str) -> RunExport:
     # A hypothesis flagged unsafe is withheld by a control the supervisor applies between loop
     # passes, so for a moment the status alone still says ranked. The export reads the reviews
     # too, so a run exported inside that window cannot leak it.
-    withheld |= {
-        r.hypothesis_id
-        for r in memory.list(Review, run_id=run_id)
-        if r.verdict == ReviewVerdict.UNSAFE
-    }
+    unsafe_reviews = [
+        r for r in memory.list(Review, run_id=run_id) if r.verdict == ReviewVerdict.UNSAFE
+    ]
+    withheld |= {r.hypothesis_id for r in unsafe_reviews}
     visible = [h for h in hyps if h.id not in withheld]
     # A hypothesis can be withheld after a meta-review wrote about it, and prose cannot be
     # filtered by id. Any meta-review older than the withholding is dropped whole.
+    #
+    # When the withholding control has not been applied yet the hypothesis has not been
+    # touched, so its own timestamp is older than the review that condemns it. The review's
+    # time counts too, or an overview written inside that window would survive with the
+    # flagged mechanism still in its prose.
     withheld_at = [h.updated_at for h in hyps if h.id in withheld]
+    withheld_at += [r.created_at for r in unsafe_reviews]
     last_withholding = max(withheld_at) if withheld_at else None
     ranked = sorted(
         (h for h in visible if h.status == HypothesisStatus.RANKED),

@@ -206,3 +206,29 @@ def test_export_withholds_an_unsafe_hypothesis_before_the_control_is_applied(
     assert [h.id for h in data.ranked] == [kept.id]
     rendered = export.to_markdown(data)
     assert "dangerous" not in rendered
+
+
+def test_export_drops_an_overview_written_before_a_pending_unsafe_review(
+    memory: SQLiteMemory,
+) -> None:
+    """Before the control is applied the hypothesis is untouched, so the review's time counts."""
+    run = _goal_run(memory)
+    kept = _hyp(memory, run, HypothesisStatus.RANKED, summary="A safe mechanism")
+    flagged = _hyp(memory, run, HypothesisStatus.RANKED, summary="A dangerous mechanism")
+    _meta(memory, run, export.OVERVIEW, [kept.id, flagged.id], "The dangerous mechanism leads.")
+    memory.put(
+        Review(
+            run_id=run.id,
+            hypothesis_id=flagged.id,
+            reviewer=Reviewer.SCIENTIST,
+            kind=ReviewKind.SCIENTIST,
+            verdict=ReviewVerdict.UNSAFE,
+            critique="A route to a dangerous agent",
+        )
+    )
+    assert memory.get(Hypothesis, flagged.id).status == HypothesisStatus.RANKED
+
+    data = export.collect(memory, run.id)
+    assert data.overview is None
+    rendered = export.to_markdown(data)
+    assert "dangerous" not in rendered

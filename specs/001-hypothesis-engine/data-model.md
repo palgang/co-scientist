@@ -130,6 +130,10 @@ and overview, and the export — reads the reviews as well as the status, so tha
 leak (FR-021). Because prose cannot be filtered by id, the export drops whole any meta-review
 written before the most recent withholding.
 
+One set of withheld ids serves every path that could publish: the leaderboard, the clusters, the
+scientist's own section and the reviews. A cluster label or a mark is as much of a leak as a
+summary, so none of them is filtered by status alone.
+
 Applying a rejection or a withholding also drops that hypothesis's queued tasks: a queued task is
 claimed without re-reading its hypothesis, so otherwise a removed hypothesis would keep buying
 model calls whose results are discarded. A task already running is not stopped; its result is
@@ -205,4 +209,6 @@ finished run cannot pause.
 success; set on a failed call, whose token counts stay zero and whose cost is therefore 0.0 when
 the profile has pricing, and None only when pricing is unknown, so a failure is never counted as
 a call of unknown price). `duration_ms` on a failed call covers that attempt alone, not the tool
-execution of earlier turns. Never stores credentials.
+execution of earlier turns. A task that spent nothing is also kept out of the per-agent spend
+estimate: an estimate of zero reserves nothing, and the reservation is what stops concurrent tasks
+jointly overshooting the budget (SC-005). Never stores credentials.

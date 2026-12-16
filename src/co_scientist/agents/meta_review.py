@@ -38,30 +38,39 @@ class OverviewOutput(BaseModel):
     directions: list[DirectionDraft] = Field(default_factory=list)
 
 
-def _ranked(ctx: AgentContext) -> list[Hypothesis]:
-    """Ranked hypotheses, minus any an unsafe review has been written for.
+def _withheld(ctx: AgentContext, hyps: list[Hypothesis] | None = None) -> set[str]:
+    """Every hypothesis this agent must not write about (FR-021).
 
     A hypothesis flagged unsafe is withheld by a control the supervisor applies between loop
-    passes, so for a moment it is still ranked. The overview is exported, so it reads the
-    reviews rather than trusting the status alone (FR-021).
+    passes, so for a moment its status still says ranked. The unsafe review is the authority
+    here, not the status, and this one set is what every path in this module filters by: the
+    leaderboard, the clusters, the scientist's section and the reviews.
     """
-    unsafe = {
+    hypotheses = ctx.memory.list(Hypothesis, run_id=ctx.run.id) if hyps is None else hyps
+    withheld = {h.id for h in hypotheses if h.status == HypothesisStatus.WITHHELD}
+    withheld |= {
         r.hypothesis_id
         for r in ctx.memory.list(Review, run_id=ctx.run.id)
         if r.verdict == ReviewVerdict.UNSAFE
     }
-    ranked = [
-        h
-        for h in ctx.memory.list(Hypothesis, run_id=ctx.run.id)
-        if h.status == HypothesisStatus.RANKED and h.id not in unsafe
-    ]
+    return withheld
+
+
+def _ranked(ctx: AgentContext, withheld: set[str] | None = None) -> list[Hypothesis]:
+    """The leaderboard, minus anything withheld."""
+    hyps = ctx.memory.list(Hypothesis, run_id=ctx.run.id)
+    hidden = _withheld(ctx, hyps) if withheld is None else withheld
+    ranked = [h for h in hyps if h.status == HypothesisStatus.RANKED and h.id not in hidden]
     return sorted(ranked, key=lambda h: (-(h.elo or 0.0), h.id))
 
 
-def _scientist_input(hyps: list[Hypothesis], reviews: list[Review]) -> str:
-    """The scientist's reviews, marks and own hypotheses (User Story 3). Withheld
-    hypotheses are already left out by the caller's filters and here (FR-021)."""
-    visible = {h.id: h for h in hyps if h.status != HypothesisStatus.WITHHELD}
+def _scientist_input(hyps: list[Hypothesis], reviews: list[Review], withheld: set[str]) -> str:
+    """The scientist's reviews, marks and own hypotheses (User Story 3).
+
+    `withheld` carries hypotheses flagged unsafe but not yet withheld, so a marked or
+    scientist-authored one cannot reach the prompt through this section (FR-021).
+    """
+    visible = {h.id: h for h in hyps if h.id not in withheld}
 
     def name(h: Hypothesis) -> str:
         return h.title or h.summary[:80]
@@ -105,12 +114,11 @@ class MetaReviewAgent:
         # the supervisor applies the withholding: this task may be running in the window between
         # the scientist's write and that control, and an unsafe hypothesis must not slip into
         # feedback through it.
-        withheld = {h.id for h in hyps if h.status == HypothesisStatus.WITHHELD}
-        withheld |= {r.hypothesis_id for r in stored_reviews if r.verdict == ReviewVerdict.UNSAFE}
+        withheld = _withheld(ctx, hyps)
         all_reviews = [r for r in stored_reviews if r.hypothesis_id not in withheld]
         # The scientist's reviews get their own section, so agent reviews never crowd them out.
         reviews = [r for r in all_reviews if r.reviewer != Reviewer.SCIENTIST][-MAX_ITEMS:]
-        scientist_text = _scientist_input(hyps, all_reviews)
+        scientist_text = _scientist_input(hyps, all_reviews, withheld)
         matches = [
             m
             for m in ctx.memory.list(TournamentMatch, run_id=ctx.run.id)
@@ -155,17 +163,13 @@ class MetaReviewAgent:
         )
 
     async def _overview(self, task: AgentTask, ctx: AgentContext, iteration: int) -> AgentResult:
-        ranked = _ranked(ctx)
+        withheld = _withheld(ctx)
+        ranked = _ranked(ctx, withheld)
         if not ranked:
             return AgentResult(notes=["meta-review: no ranked hypotheses to summarize"])
         top = ranked[:MAX_ITEMS]
         # FR-021: a cluster label can describe a withheld mechanism, so skip any cluster
         # that still references a withheld member before showing it to the overview model.
-        withheld = {
-            h.id
-            for h in ctx.memory.list(Hypothesis, run_id=ctx.run.id)
-            if h.status == HypothesisStatus.WITHHELD
-        }
         clusters = [
             c
             for c in ctx.memory.list(Cluster, run_id=ctx.run.id)

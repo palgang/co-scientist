@@ -1,7 +1,11 @@
 import pytest
 
 from co_scientist.models.run import Budget, BudgetUsage
-from co_scientist.supervisor.budget import OVERRUN_TOLERANCE, BudgetTracker
+from co_scientist.supervisor.budget import (
+    DEFAULT_TASK_TOKEN_ESTIMATE,
+    OVERRUN_TOLERANCE,
+    BudgetTracker,
+)
 
 
 class Clock:
@@ -68,3 +72,37 @@ def test_reservations_bound_overrun() -> None:
         t.finish(task_id, "generation", 10_000, 0.0)
     assert t.usage.tokens <= limit * (1 + OVERRUN_TOLERANCE)
     assert not t.can_start("late", "generation")
+
+
+def test_a_task_that_spent_nothing_does_not_zero_the_estimate() -> None:
+    """A failed call must not drive the per-agent estimate to zero (SC-005).
+
+    An estimate of zero reserves nothing, so every later task would pass the budget check
+    however little budget is left.
+    """
+    tracker = BudgetTracker(Budget(max_tokens=20_000))
+    assert tracker.can_start("t1", "generation")
+    tracker.finish("t1", "generation", 0, 0.0)  # the provider call failed
+    tokens, cost = tracker.estimate("generation")
+    assert tokens == DEFAULT_TASK_TOKEN_ESTIMATE
+    assert cost == 0.0
+
+    # A real sample still teaches the estimate.
+    assert tracker.can_start("t2", "generation")
+    tracker.finish("t2", "generation", 5_000, 0.25)
+    assert tracker.estimate("generation") == (5_000, 0.25)
+
+
+def test_concurrent_tasks_still_reserve_after_a_failure() -> None:
+    """Reservations are what keep concurrent tasks from jointly overshooting.
+
+    A zeroed estimate reserves nothing, so every task in flight would believe the whole
+    remaining budget is available to it.
+    """
+    tracker = BudgetTracker(Budget(max_tokens=20_000))
+    assert tracker.can_start("t0", "generation")
+    tracker.finish("t0", "generation", 0, 0.0)  # the first call for this agent fails
+
+    started = [f"t{i}" for i in range(1, 10) if tracker.can_start(f"t{i}", "generation")]
+    # 20_000 plus tolerance divided by the 8_000 default estimate.
+    assert len(started) == 2, len(started)

@@ -86,9 +86,18 @@ class BudgetTracker:
             self.usage.cost_usd += cost
 
     def finish(self, task_id: str, agent: str, tokens: int, cost: float) -> None:
-        """Release a task's reservation and update the per-agent estimate."""
+        """Release a task's reservation and update the per-agent estimate.
+
+        A task that spent nothing says nothing about what this agent's tasks cost: its call
+        failed before the model answered, or it stopped before calling at all. Folding that
+        zero into the average would drive the estimate towards zero, and an estimate of zero
+        reserves nothing, so every later task would pass the budget check whatever is left
+        (SC-005). The reservation is released either way.
+        """
         self._reserved_tokens.pop(task_id, None)
         self._reserved_cost.pop(task_id, None)
+        if tokens <= 0:
+            return
         n = self._counts.get(agent, 0) + 1
         self._counts[agent] = n
         prev_t = self._avg_tokens.get(agent, float(tokens))

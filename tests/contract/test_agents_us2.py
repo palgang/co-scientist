@@ -14,7 +14,13 @@ from co_scientist.literature import SourceCollector
 from co_scientist.memory.sqlite_store import SQLiteMemory
 from co_scientist.models.base import AgentName
 from co_scientist.models.goal import ResearchGoal
-from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus, Provenance
+from co_scientist.models.hypothesis import (
+    Hypothesis,
+    HypothesisAuthor,
+    HypothesisStatus,
+    Provenance,
+    ScientistMark,
+)
 from co_scientist.models.model_config import ModelProfile, ModelSettings
 from co_scientist.models.review import Review, Reviewer, ReviewKind, ReviewVerdict
 from co_scientist.models.run import Budget, LiteratureSourceKind, Run, RunConfiguration
@@ -396,3 +402,75 @@ async def test_an_unsafe_hypothesis_is_kept_out_of_the_overview_before_withholdi
     system = ctx.llm.provider.calls[0]["system"]  # type: ignore[attr-defined]
     assert "dangerous" not in system
     assert "Safe" in system
+
+
+async def test_a_pending_unsafe_hypothesis_is_kept_out_of_the_scientist_section(
+    memory: SQLiteMemory,
+) -> None:
+    """The scientist's own section lists marks and authored hypotheses by status alone."""
+    response = RecordedResponse(json={"content": "Focus on mechanisms with a direct assay."})
+    ctx = make_ctx(memory, AgentName.META_REVIEW, [response])
+    safe = add_hypothesis(memory, ctx.run, "Safe", "A safe mechanism", elo=1300)
+    _review(memory, ctx.run, safe.id)
+    flagged = add_hypothesis(memory, ctx.run, "Flagged", "A dangerous mechanism", elo=1290)
+    flagged.author = HypothesisAuthor.SCIENTIST
+    flagged.scientist_mark = ScientistMark.PREFERRED
+    memory.put(flagged)
+    memory.put(
+        Review(
+            run_id=ctx.run.id,
+            hypothesis_id=flagged.id,
+            reviewer=Reviewer.SCIENTIST,
+            kind=ReviewKind.SCIENTIST,
+            verdict=ReviewVerdict.UNSAFE,
+            critique="A route to a dangerous agent",
+        )
+    )
+    assert memory.get(Hypothesis, flagged.id).status == HypothesisStatus.RANKED
+
+    task = AgentTask(
+        run_id=ctx.run.id,
+        agent=AgentName.META_REVIEW,
+        payload={"kind": FEEDBACK, "iteration": 1},
+    )
+    await MetaReviewAgent().run(task, ctx)
+    system = ctx.llm.provider.calls[0]["system"]  # type: ignore[attr-defined]
+    assert "dangerous" not in system
+    assert "Flagged" not in system
+
+
+async def test_a_cluster_label_about_a_pending_unsafe_hypothesis_is_dropped(
+    memory: SQLiteMemory,
+) -> None:
+    response = RecordedResponse(json={"content": "Overview.", "directions": []})
+    ctx = make_ctx(memory, AgentName.META_REVIEW, [response])
+    kept = add_hypothesis(memory, ctx.run, "Safe", "A safe mechanism", elo=1300)
+    flagged = add_hypothesis(memory, ctx.run, "Flagged", "A dangerous mechanism", elo=1290)
+    memory.put(
+        Review(
+            run_id=ctx.run.id,
+            hypothesis_id=flagged.id,
+            reviewer=Reviewer.SCIENTIST,
+            kind=ReviewKind.SCIENTIST,
+            verdict=ReviewVerdict.UNSAFE,
+            critique="A route to a dangerous agent",
+        )
+    )
+    memory.put(
+        Cluster(
+            run_id=ctx.run.id,
+            member_ids=[kept.id, flagged.id],
+            label="the dangerous mechanism family",
+        )
+    )
+    assert memory.get(Hypothesis, flagged.id).status == HypothesisStatus.RANKED
+
+    task = AgentTask(
+        run_id=ctx.run.id,
+        agent=AgentName.META_REVIEW,
+        payload={"kind": OVERVIEW, "iteration": 1},
+    )
+    await MetaReviewAgent().run(task, ctx)
+    system = ctx.llm.provider.calls[0]["system"]  # type: ignore[attr-defined]
+    assert "dangerous" not in system
+    assert "A safe mechanism" in system
