@@ -122,6 +122,7 @@ or `completed`.
 | verdict | enum: pass, fail, unsafe | unsafe → hypothesis withheld |
 | critique | str | |
 | source_ids | list[str] | Evidence used |
+| iteration | int \| None | Run iteration it was recorded in; scopes per-iteration feedback and deep verification |
 
 ## TournamentMatch
 
@@ -135,10 +136,14 @@ or `completed`.
 | winner_id | str \| None | None = void match |
 | elo_before | (float, float) | |
 | elo_after | (float, float) | Equal to before when void |
+| iteration | int \| None | Run iteration the match was played in |
 
 ## Cluster
 
 `id`, `run_id`, `member_ids` (list[str]), `label` (str), `duplicate_pairs` (list[tuple[str, str]]).
+Each Proximity pass re-clusters the whole ranked pool and points every member's `cluster_id` at its
+new cluster. The current clustering is the set of clusters referenced by ranked hypotheses; older
+clusters are superseded and are ignored for duplicate flags, feedback, overviews and exports.
 
 ## MetaReview
 

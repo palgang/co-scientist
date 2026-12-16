@@ -6,12 +6,12 @@ model-judged pairwise grouping for small pools, and TF-IDF as the dependency-fre
 
 from __future__ import annotations
 
+import asyncio
 import math
 from collections.abc import Sequence
 from typing import Protocol
 
 from co_scientist.models.hypothesis import Hypothesis
-from co_scientist.providers.base import ModelProvider
 
 # Cosine similarity at or above this threshold puts two hypotheses in one cluster.
 CLUSTER_THRESHOLD = 0.55
@@ -36,6 +36,30 @@ def cosine(a: Sequence[float], b: Sequence[float]) -> float:
     return dot / norm if norm else 0.0
 
 
+def _tfidf_matrix(texts: list[str]) -> list[list[float]]:
+    from sklearn.feature_extraction.text import TfidfVectorizer
+
+    try:
+        matrix = TfidfVectorizer(stop_words="english").fit_transform(texts)
+    except ValueError:
+        # Every term was a stop word; fall back to raw terms.
+        matrix = TfidfVectorizer().fit_transform(texts)
+    # Rows are already L2-normalized, so the sparse product is the cosine matrix. Only the
+    # N x N result is densified, never the N x vocabulary matrix.
+    product = (matrix @ matrix.T).toarray()
+    return [[min(1.0, max(0.0, float(v))) for v in row] for row in product]
+
+
+def _cosine_matrix(vectors: list[list[float]]) -> list[list[float]]:
+    import numpy as np
+
+    array = np.asarray(vectors, dtype=float)
+    norms = np.linalg.norm(array, axis=1, keepdims=True)
+    unit = np.divide(array, norms, out=np.zeros_like(array), where=norms > 0)
+    product = unit @ unit.T
+    return [[float(v) for v in row] for row in product]
+
+
 class TfidfSimilarity:
     """Lexical similarity. The default backend and the one tests use."""
 
@@ -44,31 +68,32 @@ class TfidfSimilarity:
     async def similarities(self, hypotheses: Sequence[Hypothesis]) -> list[list[float]]:
         if not hypotheses:
             return []
-        from sklearn.feature_extraction.text import TfidfVectorizer
-
         texts = [_text(h) for h in hypotheses]
-        try:
-            matrix = TfidfVectorizer(stop_words="english").fit_transform(texts)
-        except ValueError:
-            # Every term was a stop word; fall back to raw terms.
-            matrix = TfidfVectorizer().fit_transform(texts)
-        vectors = matrix.toarray().tolist()
-        return [[cosine(a, b) for b in vectors] for a in vectors]
+        # Off the event loop, so a large pool does not stall the supervisor.
+        return await asyncio.to_thread(_tfidf_matrix, texts)
+
+
+class Embedder(Protocol):
+    async def embed(self, texts: list[str]) -> list[list[float]]: ...
 
 
 class EmbeddingSimilarity:
-    """Cosine similarity over embeddings from a configured embedding profile."""
+    """Cosine similarity over embeddings from a configured embedding profile.
+
+    The embedder is metered (`providers.registry.EmbeddingClient`), so each call is recorded
+    as a ModelCallRecord and counted against the run budget.
+    """
 
     name = "embeddings"
 
-    def __init__(self, provider: ModelProvider) -> None:
-        self.provider = provider
+    def __init__(self, embedder: Embedder) -> None:
+        self.embedder = embedder
 
     async def similarities(self, hypotheses: Sequence[Hypothesis]) -> list[list[float]]:
         if not hypotheses:
             return []
-        vectors = await self.provider.embed([_text(h) for h in hypotheses])
-        return [[cosine(a, b) for b in vectors] for a in vectors]
+        vectors = await self.embedder.embed([_text(h) for h in hypotheses])
+        return await asyncio.to_thread(_cosine_matrix, vectors)
 
 
 def cluster_from_similarities(

@@ -9,7 +9,13 @@ from co_scientist.agents.base import AgentContext, AgentResult, load_prompt
 from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
 from co_scientist.models.review import Review
 from co_scientist.models.telemetry import AgentTask
-from co_scientist.models.tournament import Cluster, MetaReview, ResearchDirection, TournamentMatch
+from co_scientist.models.tournament import (
+    Cluster,
+    MetaReview,
+    ResearchDirection,
+    TournamentMatch,
+    current_clusters,
+)
 
 FEEDBACK = "feedback"
 OVERVIEW = "overview"
@@ -57,13 +63,19 @@ class MetaReviewAgent:
         # FR-021: withheld hypotheses' critiques and debates must not flow into feedback,
         # which is injected into later prompts and exported.
         withheld = {h.id for h in hyps if h.status == HypothesisStatus.WITHHELD}
+        # Only this iteration's outcomes: earlier rounds were already summarized, and repeating
+        # them would re-raise issues that later hypotheses have addressed. Records from older
+        # runs carry no iteration and are kept.
+        in_round = (iteration, None)
         reviews = [
-            r for r in ctx.memory.list(Review, run_id=ctx.run.id) if r.hypothesis_id not in withheld
+            r
+            for r in ctx.memory.list(Review, run_id=ctx.run.id)
+            if r.hypothesis_id not in withheld and r.iteration in in_round
         ][-MAX_ITEMS:]
         matches = [
             m
             for m in ctx.memory.list(TournamentMatch, run_id=ctx.run.id)
-            if m.a_id not in withheld and m.b_id not in withheld
+            if m.a_id not in withheld and m.b_id not in withheld and m.iteration in in_round
         ][-MAX_ITEMS:]
         if not reviews and not matches:
             return AgentResult(notes=["meta-review: nothing to summarize yet"])
@@ -109,14 +121,11 @@ class MetaReviewAgent:
         top = ranked[:MAX_ITEMS]
         # FR-021: a cluster label can describe a withheld mechanism, so skip any cluster
         # that still references a withheld member before showing it to the overview model.
-        withheld = {
-            h.id
-            for h in ctx.memory.list(Hypothesis, run_id=ctx.run.id)
-            if h.status == HypothesisStatus.WITHHELD
-        }
+        hyps = ctx.memory.list(Hypothesis, run_id=ctx.run.id)
+        withheld = {h.id for h in hyps if h.status == HypothesisStatus.WITHHELD}
         clusters = [
             c
-            for c in ctx.memory.list(Cluster, run_id=ctx.run.id)
+            for c in current_clusters(ctx.memory.list(Cluster, run_id=ctx.run.id), hyps)
             if not any(m in withheld for m in c.member_ids)
         ]
         titles = {h.id: (h.title or h.summary[:80]) for h in ranked}

@@ -117,6 +117,16 @@ in later prompts, and an overview.
 - [x] T053 [US2] Add Reflection deep-verification review kind in `src/co_scientist/agents/reflection.py`
 - [x] T054 [US2] Implement Markdown and JSON export with overview in `src/co_scientist/export.py` and `export` command in `src/co_scientist/cli.py`
 
+### Review follow-ups (PR 2)
+
+- [x] T054a [US2] Tests for the follow-ups in `tests/unit/test_review_followups.py` and `tests/integration/test_us2_finalization.py`
+- [x] T054b [US2] Record the iteration on `Review` and `TournamentMatch`; scope feedback and deep verification to one iteration in `src/co_scientist/agents/meta_review.py` and `src/co_scientist/supervisor/supervisor.py`
+- [x] T054c [US2] Use only the current clustering (`current_clusters`) for duplicate flags, the overview and exports
+- [x] T054d [US2] Sparse TF-IDF off the event loop, and metered embedding calls (`EmbeddingClient`) in `src/co_scientist/similarity.py` and `src/co_scientist/providers/registry.py`
+- [x] T054e [US2] Evolution: literature plan for grounding, and parents' sources stay citable, in `src/co_scientist/agents/evolution.py`
+- [x] T054f [US2] Scheduling: running Proximity holds evolution and ranking; evolution waits for a ranking round; convergence ignores history from before a leader was removed
+- [x] T054g [US2] Finalization: budget reserve for feedback and overview with a plain-overview fallback, drain in-flight work, feedback for an unfinished iteration, and no new iteration on resume past the limit, in `src/co_scientist/supervisor/supervisor.py` and `budget.py`
+
 ---
 
 ## Phase 5: User Story 3 — Scientist steering (P3)

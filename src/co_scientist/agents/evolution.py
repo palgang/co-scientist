@@ -10,7 +10,7 @@ from co_scientist.agents.base import AgentContext, AgentResult, load_prompt
 from co_scientist.models.base import AgentName
 from co_scientist.models.hypothesis import Hypothesis, Provenance
 from co_scientist.models.review import Review
-from co_scientist.models.telemetry import AgentTask
+from co_scientist.models.telemetry import AgentTask, SourceRecord
 
 
 class Strategy(StrEnum):
@@ -96,13 +96,30 @@ class EvolutionAgent:
             )
             or "(no reviews)"
         )
+        # The parents' retrieved sources stay citable under their ids, so an evolved
+        # hypothesis can keep the evidence it inherits (FR-020).
+        inherited = [
+            ctx.collector.adopt(record)
+            for record in (
+                ctx.memory.find(SourceRecord, sid)
+                for sid in dict.fromkeys(c for p in parents for c in p.citations)
+            )
+            if record is not None
+        ]
+        blocks: list[str] = []
+        if inherited:
+            blocks.append(
+                "Sources the parents cite (cite by id):\n" + ctx.collector.render(inherited)
+            )
         tools: list = []  # type: ignore[type-arg]
         executors: dict = {}  # type: ignore[type-arg]
-        sources_block = ""
         if strategy in LITERATURE_STRATEGIES:
-            tools, executors, sources_block = await ctx.literature_kit(
+            tools, executors, retrieved = await ctx.literature_kit(
                 parents[0].title or parents[0].summary[:300]
             )
+            if retrieved:
+                blocks.append(retrieved)
+        sources_block = "\n\n".join(blocks)
         system = prompt.render(
             goal=ctx.goal.describe(),
             criteria=ctx.criteria,

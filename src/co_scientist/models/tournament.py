@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from enum import StrEnum
 from typing import ClassVar
 
 from pydantic import BaseModel, Field, model_validator
 
 from co_scientist.models.base import Record
+from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
 
 
 class MatchFormat(StrEnum):
@@ -28,6 +30,8 @@ class TournamentMatch(Record):
     elo_before: tuple[float, float]
     elo_after: tuple[float, float]
     model: str | None = None
+    # The run iteration the match was played in; None on records from older runs.
+    iteration: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def _check(self) -> TournamentMatch:
@@ -48,6 +52,22 @@ class Cluster(Record):
     member_ids: list[str] = Field(default_factory=list)
     label: str = ""
     duplicate_pairs: list[tuple[str, str]] = Field(default_factory=list)
+
+
+def current_clusters(
+    clusters: Iterable[Cluster], hypotheses: Iterable[Hypothesis]
+) -> list[Cluster]:
+    """The clusters from the latest Proximity pass: those a ranked hypothesis points at.
+
+    Each pass re-clusters the whole ranked pool and moves every member to a new cluster, so a
+    cluster no ranked hypothesis references belongs to a superseded clustering.
+    """
+    referenced = {
+        h.cluster_id
+        for h in hypotheses
+        if h.status == HypothesisStatus.RANKED and h.cluster_id is not None
+    }
+    return [c for c in clusters if c.id in referenced]
 
 
 class ResearchDirection(BaseModel):

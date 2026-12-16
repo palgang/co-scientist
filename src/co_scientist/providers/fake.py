@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from co_scientist.models.model_config import ModelProfile, ModelSettings
 from co_scientist.providers.base import (
+    EmbeddingResponse,
     Message,
     ModelProvider,
     ModelResponse,
@@ -131,5 +132,9 @@ class FakeModelProvider(ModelProvider):
             f"system starts with: {system[:120]!r}"
         )
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
-        return [[float(len(t)), float(sum(map(ord, t)) % 97)] for t in texts]
+    async def embed(self, texts: list[str]) -> EmbeddingResponse:
+        return EmbeddingResponse(
+            vectors=[[float(len(t)), float(sum(map(ord, t)) % 97)] for t in texts],
+            usage=Usage(input_tokens=sum(len(t.split()) for t in texts)),
+            model=self.profile.model,
+        )

@@ -16,7 +16,7 @@ from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
 from co_scientist.models.review import Review
 from co_scientist.models.run import Run
 from co_scientist.models.telemetry import SourceRecord
-from co_scientist.models.tournament import Cluster, MetaReview, TournamentMatch
+from co_scientist.models.tournament import Cluster, MetaReview, TournamentMatch, current_clusters
 
 UNVERIFIED_NOTE = (
     "All hypotheses below are machine-generated and unverified. They have not been validated "
@@ -75,7 +75,7 @@ def collect(memory: ContextMemory, run_id: str) -> RunExport:
         sources=sources,
         clusters=[
             c
-            for c in memory.list(Cluster, run_id=run_id)
+            for c in current_clusters(memory.list(Cluster, run_id=run_id), hyps)
             if not any(m in withheld for m in c.member_ids)
         ],
         overview=overviews[-1] if overviews else None,

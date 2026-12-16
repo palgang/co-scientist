@@ -85,7 +85,10 @@ async def test_three_iterations_evolve_cluster_and_review(memory: SQLiteMemory) 
     # Deep verification of the leaders (FR-006).
     deep = [r for r in reviews if r.kind == ReviewKind.DEEP_VERIFICATION]
     assert deep
-    assert len({r.hypothesis_id for r in deep}) == len(deep), "each leader is verified once"
+    assert all(r.iteration is not None for r in deep)
+    per_iteration = [(r.iteration, r.hypothesis_id) for r in deep]
+    assert len(set(per_iteration)) == len(per_iteration), "each leader is verified once a round"
+    assert len({r.iteration for r in deep}) > 1, "leaders are re-verified in later iterations"
 
     # Meta-review: one feedback per iteration, fed into later prompts, and an overview.
     metas = memory.list(MetaReview, run_id=run.id)

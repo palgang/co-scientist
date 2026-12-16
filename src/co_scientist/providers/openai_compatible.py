@@ -11,6 +11,7 @@ import openai
 
 from co_scientist.models.model_config import ModelProfile, ModelSettings, ThinkingControl
 from co_scientist.providers.base import (
+    EmbeddingResponse,
     Message,
     ModelProvider,
     ModelResponse,
@@ -170,7 +171,7 @@ class OpenAICompatibleProvider(ModelProvider):
             dropped_settings=dropped,
         )
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
+    async def embed(self, texts: list[str]) -> EmbeddingResponse:
         try:
             response = await self._client.embeddings.create(model=self.profile.model, input=texts)
         except openai.APIStatusError as exc:
@@ -179,7 +180,12 @@ class OpenAICompatibleProvider(ModelProvider):
             raise ProviderError(message, retryable) from exc
         except openai.APIConnectionError as exc:
             raise ProviderError(f"embeddings connection error: {exc}", True) from exc
-        return [list(d.embedding) for d in sorted(response.data, key=lambda d: d.index)]
+        usage = getattr(response, "usage", None)
+        return EmbeddingResponse(
+            vectors=[list(d.embedding) for d in sorted(response.data, key=lambda d: d.index)],
+            usage=Usage(input_tokens=int(getattr(usage, "prompt_tokens", 0) or 0)),
+            model=getattr(response, "model", "") or "",
+        )
 
     async def aclose(self) -> None:
         await self._client.close()
