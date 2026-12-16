@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from importlib import resources
 from pathlib import Path
 from typing import TypeVar
@@ -23,10 +25,14 @@ class SQLiteMemory:
         self.path = Path(path)
         if str(path) != ":memory:":
             self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
+        # Re-entrant: a transaction holds the lock while the reads and writes inside it run.
+        self._lock = threading.RLock()
         self._conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA synchronous=NORMAL")
+        # A second process writing to this workspace waits for the lock instead of failing.
+        self._conn.execute("PRAGMA busy_timeout=10000")
+        self._depth = 0
         self._migrate()
 
     def _migrate(self) -> None:
@@ -42,6 +48,34 @@ class SQLiteMemory:
                 raise RuntimeError(
                     f"workspace schema v{row[0]} is newer than this version (v{SCHEMA_VERSION})"
                 )
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """One atomic write, serialised against every other process on this workspace.
+
+        `BEGIN IMMEDIATE` takes the database's write lock up front, so a check and the write
+        that depends on it cannot be split by another process committing in between. Nesting is
+        allowed and only the outermost block commits.
+        """
+        with self._lock:
+            if self._depth:
+                self._depth += 1
+                try:
+                    yield
+                finally:
+                    self._depth -= 1
+                return
+            self._conn.execute("BEGIN IMMEDIATE")
+            self._depth = 1
+            try:
+                yield
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            else:
+                self._conn.execute("COMMIT")
+            finally:
+                self._depth = 0
 
     def put(self, record: Record) -> None:
         record.touch()

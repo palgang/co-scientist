@@ -57,3 +57,33 @@ def test_converged() -> None:
     assert not converged([["a", "b"], ["b", "a"]], 3)
     assert converged([["x"], ["a", "b"], ["b", "a"], ["a", "b"]], 3)
     assert not converged([["a", "b"], ["a", "c"], ["a", "b"]], 3)
+
+
+def test_pinned_contenders_get_a_slot_before_others() -> None:
+    """`--preferred` must reserve a pairing slot, not only pick the debate format."""
+    # The pinned contender has the most matches, so without pinning it would sort last.
+    pool = [
+        Contender("a", 1200.0, 9),
+        Contender("b", 1200.0, 0),
+        Contender("c", 1200.0, 0),
+        Contender("d", 1200.0, 0),
+    ]
+    pairs = select_pairs(pool, n=1, top_k=2, pinned=["a"], rng=random.Random(1))
+    assert len(pairs) == 1
+    assert "a" in (pairs[0].a_id, pairs[0].b_id), "the pinned contender takes the only slot"
+
+
+def test_a_pinned_contender_counts_as_top_k_for_the_debate_format() -> None:
+    """Pinning makes a low-rated hypothesis debate the leaders rather than play a single turn."""
+    pool = [Contender("leader", 1400.0, 0), Contender("weak", 900.0, 0)]
+    unpinned = select_pairs(pool, n=1, top_k=1, rng=random.Random(1))
+    assert unpinned[0].format == MatchFormat.SINGLE_TURN
+
+    pinned = select_pairs(pool, n=1, top_k=1, pinned=["weak"], rng=random.Random(1))
+    assert pinned[0].format == MatchFormat.DEBATE
+
+
+def test_pinned_contender_is_still_skipped_when_busy() -> None:
+    pool = [Contender("a", 1200.0, 0), Contender("b", 1200.0, 0), Contender("c", 1200.0, 0)]
+    pairs = select_pairs(pool, n=1, top_k=2, pinned=["a"], busy=["a"], rng=random.Random(1))
+    assert pairs and "a" not in (pairs[0].a_id, pairs[0].b_id)

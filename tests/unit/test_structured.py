@@ -1,9 +1,19 @@
+import asyncio
+
 import pytest
 from pydantic import BaseModel, Field
 
 from co_scientist.models.base import AgentName
 from co_scientist.models.model_config import Capabilities, ModelProfile, ModelSettings
 from co_scientist.models.telemetry import ModelCallRecord
+from co_scientist.providers.base import (
+    ModelProvider,
+    ModelResponse,
+    ProviderError,
+    StopKind,
+    ToolCall,
+    ToolSpec,
+)
 from co_scientist.providers.fake import FakeModelProvider, RecordedResponse, Recording
 from co_scientist.providers.registry import AgentLLM, InvalidOutputError
 from co_scientist.providers.structured import extract_json, strict_schema
@@ -96,3 +106,53 @@ async def test_repair_failure_raises_retryable() -> None:
     with pytest.raises(InvalidOutputError) as info:
         await llm.structured("sys", "user", Outer)
     assert info.value.retryable
+
+
+class _ToolThenFail(ModelProvider):
+    """Asks for a tool once, then fails. The tool takes longer than the failing call."""
+
+    name = "openai_compatible"
+
+    def __init__(self, profile: ModelProfile) -> None:
+        self.profile = profile
+        self.turns = 0
+
+    @property
+    def endpoint_host(self) -> str:
+        return "h"
+
+    async def complete(self, system, messages, tools, settings, output=None):  # type: ignore[no-untyped-def]
+        self.turns += 1
+        if self.turns == 1:
+            return ModelResponse(
+                stop=StopKind.TOOL_USE,
+                tool_calls=[ToolCall(id="c1", name="slow", arguments={})],
+            )
+        raise ProviderError("upstream is down")
+
+
+async def test_a_failed_call_is_not_charged_for_the_tool_time_before_it() -> None:
+    profile = ModelProfile(
+        name="p",
+        provider="openai_compatible",
+        model="m",
+        base_url="http://h/v1",
+        capabilities=Capabilities(structured_output="json_mode"),
+    )
+    provider = _ToolThenFail(profile)
+    calls: list[ModelCallRecord] = []
+    llm = AgentLLM(AgentName.REFLECTION, profile, provider, ModelSettings(), calls.append)
+
+    async def slow(_: dict[str, object]) -> str:
+        await asyncio.sleep(0.3)
+        return "done"
+
+    tool = ToolSpec(name="slow", description="takes its time")
+    with pytest.raises(ProviderError):
+        await llm.structured("sys", "user", Outer, tools=[tool], executors={"slow": slow})
+
+    failed = [c for c in calls if c.error]
+    assert len(failed) == 1
+    # The tool slept 300ms; the failing attempt itself returned immediately.
+    assert failed[0].duration_ms < 150
+    assert failed[0].estimated_cost_usd is None

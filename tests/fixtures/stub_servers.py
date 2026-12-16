@@ -3,7 +3,9 @@ Completions protocols, backed by a ScriptedScientist. Every request is recorded.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -11,6 +13,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from tests.fixtures.scripted import Reply, ScriptedScientist
+
+EMBED_DIM = 16
+
+
+def embed_text(text: str) -> list[float]:
+    """A deterministic unit vector per text.
+
+    Distinct texts must land in distinct directions: an embedding derived from length alone
+    makes every hypothesis a near-duplicate of every other, which silently empties the
+    tournament because a duplicate pair is never matched.
+    """
+    digest = hashlib.sha256(text.encode()).digest()
+    raw = [digest[i] - 127.5 for i in range(EMBED_DIM)]
+    norm = math.sqrt(sum(v * v for v in raw)) or 1.0
+    return [v / norm for v in raw]
 
 
 class StubServer:
@@ -53,7 +70,7 @@ class StubServer:
                     self._openai(body)
                 elif self.path.endswith("/embeddings"):
                     data = [
-                        {"object": "embedding", "index": i, "embedding": [float(len(t)), 1.0]}
+                        {"object": "embedding", "index": i, "embedding": embed_text(t)}
                         for i, t in enumerate(body["input"])
                     ]
                     self._json(

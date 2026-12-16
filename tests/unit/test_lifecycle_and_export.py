@@ -9,7 +9,13 @@ from co_scientist.models.goal import ResearchGoal, SafetyVerdict
 from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus, Provenance
 from co_scientist.models.review import Review, Reviewer, ReviewKind, ReviewVerdict
 from co_scientist.models.run import Budget, Run, RunConfiguration, RunStatus
-from co_scientist.models.tournament import Cluster, MatchFormat, TournamentMatch
+from co_scientist.models.tournament import (
+    Cluster,
+    MatchFormat,
+    MetaReview,
+    ResearchDirection,
+    TournamentMatch,
+)
 
 SCORES = {k: 4 for k in ("correctness", "novelty", "quality", "testability", "safety")}
 
@@ -124,3 +130,105 @@ def test_export_redacts_withheld_seed_text(memory: SQLiteMemory) -> None:
     _hyp(memory, run, HypothesisStatus.RANKED, summary="a safe ranked idea", elo=1300.0)
     payload = export.to_json(export.collect(memory, run.id))
     assert "unsafe seed idea" not in payload
+
+
+def _meta(memory: SQLiteMemory, run: Run, kind: str, hyp_ids: list[str], text: str) -> MetaReview:
+    meta = MetaReview(
+        run_id=run.id,
+        kind=kind,
+        iteration=1,
+        content=text,
+        directions=[
+            ResearchDirection(
+                title="A direction",
+                summary="It groups the leaders",
+                hypothesis_ids=hyp_ids,
+                next_experiments=["Knock it down"],
+            )
+        ],
+    )
+    memory.put(meta)
+    return meta
+
+
+def test_export_drops_an_overview_written_before_a_withholding(memory: SQLiteMemory) -> None:
+    """Prose cannot be filtered by id, so an overview older than the withholding goes whole."""
+    run = _goal_run(memory)
+    kept = _hyp(memory, run, HypothesisStatus.RANKED, summary="A safe mechanism")
+    withheld = _hyp(memory, run, HypothesisStatus.RANKED, summary="A dangerous mechanism")
+    _meta(memory, run, export.OVERVIEW, [kept.id, withheld.id], "The dangerous mechanism leads.")
+    # The scientist withholds it after the overview was written.
+    withheld.transition(HypothesisStatus.WITHHELD, "the scientist flagged it as unsafe")
+    memory.put(withheld)
+
+    data = export.collect(memory, run.id)
+    assert data.overview is None
+    rendered = export.to_markdown(data)
+    assert "dangerous" not in rendered
+    assert withheld.id not in rendered
+
+
+def test_export_keeps_a_later_overview_but_drops_the_withheld_id(memory: SQLiteMemory) -> None:
+    run = _goal_run(memory)
+    kept = _hyp(memory, run, HypothesisStatus.RANKED, summary="A safe mechanism")
+    withheld = _hyp(memory, run, HypothesisStatus.RANKED, summary="A dangerous mechanism")
+    withheld.transition(HypothesisStatus.WITHHELD, "the scientist flagged it as unsafe")
+    memory.put(withheld)
+    _meta(memory, run, export.OVERVIEW, [kept.id, withheld.id], "The safe mechanism leads.")
+
+    data = export.collect(memory, run.id)
+    assert data.overview is not None
+    assert data.overview.directions[0].hypothesis_ids == [kept.id]
+    rendered = export.to_markdown(data)
+    assert withheld.id not in rendered
+    assert "safe mechanism leads" in rendered
+
+
+def test_export_withholds_an_unsafe_hypothesis_before_the_control_is_applied(
+    memory: SQLiteMemory,
+) -> None:
+    run = _goal_run(memory)
+    kept = _hyp(memory, run, HypothesisStatus.RANKED, summary="A safe mechanism")
+    flagged = _hyp(memory, run, HypothesisStatus.RANKED, summary="A dangerous mechanism")
+    memory.put(
+        Review(
+            run_id=run.id,
+            hypothesis_id=flagged.id,
+            reviewer=Reviewer.SCIENTIST,
+            kind=ReviewKind.SCIENTIST,
+            verdict=ReviewVerdict.UNSAFE,
+            critique="A route to a dangerous agent",
+        )
+    )
+    assert memory.get(Hypothesis, flagged.id).status == HypothesisStatus.RANKED
+
+    data = export.collect(memory, run.id)
+    assert [h.id for h in data.ranked] == [kept.id]
+    rendered = export.to_markdown(data)
+    assert "dangerous" not in rendered
+
+
+def test_export_drops_an_overview_written_before_a_pending_unsafe_review(
+    memory: SQLiteMemory,
+) -> None:
+    """Before the control is applied the hypothesis is untouched, so the review's time counts."""
+    run = _goal_run(memory)
+    kept = _hyp(memory, run, HypothesisStatus.RANKED, summary="A safe mechanism")
+    flagged = _hyp(memory, run, HypothesisStatus.RANKED, summary="A dangerous mechanism")
+    _meta(memory, run, export.OVERVIEW, [kept.id, flagged.id], "The dangerous mechanism leads.")
+    memory.put(
+        Review(
+            run_id=run.id,
+            hypothesis_id=flagged.id,
+            reviewer=Reviewer.SCIENTIST,
+            kind=ReviewKind.SCIENTIST,
+            verdict=ReviewVerdict.UNSAFE,
+            critique="A route to a dangerous agent",
+        )
+    )
+    assert memory.get(Hypothesis, flagged.id).status == HypothesisStatus.RANKED
+
+    data = export.collect(memory, run.id)
+    assert data.overview is None
+    rendered = export.to_markdown(data)
+    assert "dangerous" not in rendered

@@ -126,11 +126,11 @@ in later prompts, and an overview.
 **Independent test**: Pause, add hypothesis and review, resume; the hypothesis is rated and the
 review reaches the meta-review; no finished task reruns (SC-006).
 
-- [ ] T055 [P] [US3] Integration test for pause, steer and resume in `tests/integration/test_us3_steering.py`
-- [ ] T056 [P] [US3] Contract tests for `hypotheses add`, `review add`, `hypotheses mark`, `run pause` in `tests/contract/test_cli_us3.py`
-- [ ] T057 [US3] Support scientist-authored `Hypothesis.author` and `Review.reviewer`, and `Hypothesis.scientist_mark` effects on ranking in `src/co_scientist/supervisor/supervisor.py`
-- [ ] T058 [US3] Implement pause/resume (re-queue `running` tasks, respect remaining budget) in `src/co_scientist/supervisor/supervisor.py` and `task_queue.py`
-- [ ] T059 [US3] Implement CLI commands `hypotheses add`, `review add`, `hypotheses mark`, `run pause` in `src/co_scientist/cli.py`
+- [x] T055 [P] [US3] Integration test for pause, steer and resume in `tests/integration/test_us3_steering.py`
+- [x] T056 [P] [US3] Contract tests for `hypotheses add`, `review add`, `hypotheses mark`, `run pause` in `tests/contract/test_cli_us3.py`
+- [x] T057 [US3] Support scientist-authored `Hypothesis.author` and `Review.reviewer`, and `Hypothesis.scientist_mark` effects on ranking in `src/co_scientist/supervisor/supervisor.py`
+- [x] T058 [US3] Implement pause/resume (re-queue `running` tasks, respect remaining budget) in `src/co_scientist/supervisor/supervisor.py` and `task_queue.py`
+- [x] T059 [US3] Implement CLI commands `hypotheses add`, `review add`, `hypotheses mark`, `run pause` in `src/co_scientist/cli.py`
 
 ---
 
@@ -141,9 +141,9 @@ review reaches the meta-review; no finished task reruns (SC-006).
 **Independent test**: `status` mid-run shows leaderboard, budget and task counts; each call has a
 `ModelCallRecord`.
 
-- [ ] T060 [P] [US4] Integration test for status and budget stop in `tests/integration/test_us4_status.py`
-- [ ] T061 [US4] Persist `ModelCallRecord` for every call from every adapter (all fields in data-model.md; `estimated_cost_usd` None when `ModelProfile.pricing` is unknown) in `src/co_scientist/providers/registry.py` and `src/co_scientist/memory/sqlite_store.py`
-- [ ] T062 [US4] Implement `status` command with leaderboard and budget view (rich) in `src/co_scientist/cli.py`
+- [x] T060 [P] [US4] Integration test for status and budget stop in `tests/integration/test_us4_status.py`
+- [x] T061 [US4] Persist `ModelCallRecord` for every call from every adapter (all fields in data-model.md; `estimated_cost_usd` None when `ModelProfile.pricing` is unknown) in `src/co_scientist/providers/registry.py` and `src/co_scientist/memory/sqlite_store.py`
+- [x] T062 [US4] Implement `status` command with leaderboard and budget view (rich) in `src/co_scientist/cli.py`
 
 ---
 
@@ -153,8 +153,8 @@ review reaches the meta-review; no finished task reruns (SC-006).
 - [x] T064 [P] Example configs (`examples/config/mixed.toml`, `examples/config/on-prem.toml`) and a model configuration guide in `docs/models.md`
 - [x] T065 [P] Curated disallowed-goal fixtures for SC-007 in `tests/fixtures/safety/`
 - [x] T066 [P] Prompt-version audit: every prompt file has a version header recorded in `Provenance.prompt_version`
-- [ ] T067 Run `quickstart.md` scenarios and fix gaps
-- [ ] T068 Draft an expert-evaluation protocol for SC-004 in `docs/evaluation.md`
+- [x] T067 Run `quickstart.md` scenarios and fix gaps
+- [x] T068 Draft an expert-evaluation protocol for SC-004 in `docs/evaluation.md`
 
 ---
 
