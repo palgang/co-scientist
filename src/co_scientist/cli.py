@@ -15,14 +15,15 @@ from pydantic import BaseModel, ValidationError
 from rich.console import Console
 from rich.table import Table
 
-from co_scientist import export
+from co_scientist import export, steering
 from co_scientist.config import AppConfig, ConfigError, apply_overrides
 from co_scientist.memory.store import NotFoundError
 from co_scientist.models.base import AgentName
+from co_scientist.models.control import RunControl
 from co_scientist.models.goal import Attachment, ResearchGoal, SafetyVerdict
-from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
+from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus, ScientistMark
 from co_scientist.models.model_config import ModelKind, ModelSettings
-from co_scientist.models.review import Review
+from co_scientist.models.review import Review, ReviewVerdict
 from co_scientist.models.run import Budget, Run, RunStatus
 from co_scientist.models.telemetry import SourceRecord
 from co_scientist.models.tournament import TournamentMatch
@@ -48,10 +49,12 @@ models_app = typer.Typer(help="Model profiles and per-agent assignment.")
 goal_app = typer.Typer(help="Research goals.")
 run_app = typer.Typer(help="Plan, start and inspect runs.")
 hyp_app = typer.Typer(help="Hypotheses in a run.")
+review_app = typer.Typer(help="Scientist reviews.")
 app.add_typer(models_app, name="models")
 app.add_typer(goal_app, name="goal")
 app.add_typer(run_app, name="run")
 app.add_typer(hyp_app, name="hypotheses")
+app.add_typer(review_app, name="review")
 
 console = Console()
 err_console = Console(stderr=True)
@@ -443,6 +446,137 @@ def run_start(
     _print_run(run)
 
 
+@run_app.command("pause")
+def run_pause(run_id: str) -> None:
+    """Pause a running run once its in-flight tasks finish."""
+    ws = open_workspace()
+    try:
+        control = steering.request_pause(ws.memory, run_id)
+    except (steering.SteeringError, NotFoundError) as exc:
+        fail(str(exc))
+    if state.json_output:
+        emit({"run_id": run_id, "control_id": control.id, "status": "pause requested"})
+    else:
+        console.print(
+            f"Pause requested for run {run_id}: it pauses once its in-flight tasks finish. "
+            "Resume with `co-scientist run start`."
+        )
+
+
+# steering ---------------------------------------------------------------------
+def _report_control(control: RunControl, done: str) -> None:
+    pending = control.handled_at is None
+    message = (
+        "queued: the running supervisor applies it within a second"
+        if pending
+        else (control.outcome or done)
+    )
+    if state.json_output:
+        emit({"control_id": control.id, "pending": pending, "outcome": message})
+    else:
+        console.print(message)
+
+
+def _read_hypothesis_file(path: Path) -> tuple[str, str]:
+    """A Markdown or text file: an optional `# Title` line, then the hypothesis text."""
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        fail(f"cannot read {path}: {exc}")
+    title = ""
+    first, _, rest = text.partition("\n")
+    if first.startswith("# "):
+        title, text = first[2:].strip(), rest.strip()
+    return title, text
+
+
+@hyp_app.command("add")
+def hypotheses_add(
+    run_id: str,
+    summary: Annotated[str | None, typer.Option(help="The hypothesis.")] = None,
+    rationale: Annotated[str, typer.Option(help="Why it might be true.")] = "",
+    experiment: Annotated[str, typer.Option(help="How to test it.")] = "",
+    title: Annotated[str, typer.Option(help="A short title.")] = "",
+    file: Annotated[
+        Path | None, typer.Option("--file", help="Read the hypothesis from a text file.")
+    ] = None,
+) -> None:
+    """Add your own hypothesis. It is reviewed, then competes in the tournament."""
+    if (summary is None) == (file is None):
+        fail("give exactly one of --summary or --file")
+    if file is not None:
+        file_title, summary = _read_hypothesis_file(file)
+        title = title or file_title
+    ws = open_workspace()
+    try:
+        h = steering.add_hypothesis(ws.memory, run_id, summary or "", rationale, experiment, title)
+    except (steering.SteeringError, NotFoundError) as exc:
+        fail(str(exc))
+    if state.json_output:
+        emit(h)
+    else:
+        console.print(f"{h.id}: added; it will be reviewed, then enter the tournament")
+
+
+@hyp_app.command("mark")
+def hypotheses_mark(
+    hypothesis_id: str,
+    preferred: Annotated[
+        bool, typer.Option("--preferred", help="Always debate it and evolve it first.")
+    ] = False,
+    rejected: Annotated[
+        bool, typer.Option("--rejected", help="Remove it from the tournament.")
+    ] = False,
+) -> None:
+    """Mark a hypothesis preferred or rejected."""
+    if preferred == rejected:
+        fail("give exactly one of --preferred or --rejected")
+    value = ScientistMark.PREFERRED if preferred else ScientistMark.REJECTED
+    ws = open_workspace()
+    try:
+        control = steering.mark(ws.memory, hypothesis_id, value)
+    except (steering.SteeringError, NotFoundError) as exc:
+        fail(str(exc))
+    _report_control(control, f"marked {value.value}")
+
+
+def _scores(items: list[str]) -> dict[str, int]:
+    scores: dict[str, int] = {}
+    for item in items:
+        name, sep, value = item.partition("=")
+        if not sep or not value.strip().isdigit():
+            fail(f"--score takes criterion=N, got {item!r}")
+        scores[name.strip()] = int(value)
+    return scores
+
+
+@review_app.command("add")
+def review_add(
+    hypothesis_id: str,
+    verdict: Annotated[ReviewVerdict, typer.Option(help="pass, fail or unsafe.")],
+    critique: Annotated[str, typer.Option(help="Your review.")] = "",
+    score: Annotated[
+        list[str] | None, typer.Option("--score", help="criterion=N (1-5), repeatable.")
+    ] = None,
+) -> None:
+    """Review a hypothesis. Your review feeds the next meta-review; `unsafe` withholds it."""
+    scores = _scores(score or [])
+    ws = open_workspace()
+    try:
+        review, control = steering.add_review(ws.memory, hypothesis_id, verdict, critique, scores)
+    except (steering.SteeringError, NotFoundError, ValidationError) as exc:
+        fail(str(exc))
+    if control is None:
+        if state.json_output:
+            emit(review)
+        else:
+            console.print(f"{review.id}: recorded; it informs the next meta-review")
+        return
+    if not state.json_output:
+        console.print(f"{review.id}: recorded")
+    _report_control(control, "withheld")
+
+
 # hypotheses -------------------------------------------------------------------
 def _ranked(memory: Any, run_id: str, include_all: bool) -> list[Hypothesis]:
     hyps = memory.list(Hypothesis, run_id=run_id)
@@ -523,6 +657,7 @@ def hypotheses_show(hypothesis_id: str) -> None:
     console.rule(h.title or h.id)
     console.print(
         f"id: {h.id}   status: {h.status.value}   elo: {h.elo}   author: {h.author.value}"
+        + (f"   mark: {h.scientist_mark.value}" if h.scientist_mark != ScientistMark.NONE else "")
     )
     console.print("[bold]Unverified hypothesis[/bold]: not experimentally validated.")
     console.print(f"\n[bold]Summary[/bold]\n{h.summary}")

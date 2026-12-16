@@ -126,11 +126,11 @@ in later prompts, and an overview.
 **Independent test**: Pause, add hypothesis and review, resume; the hypothesis is rated and the
 review reaches the meta-review; no finished task reruns (SC-006).
 
-- [ ] T055 [P] [US3] Integration test for pause, steer and resume in `tests/integration/test_us3_steering.py`
-- [ ] T056 [P] [US3] Contract tests for `hypotheses add`, `review add`, `hypotheses mark`, `run pause` in `tests/contract/test_cli_us3.py`
-- [ ] T057 [US3] Support scientist-authored `Hypothesis.author` and `Review.reviewer`, and `Hypothesis.scientist_mark` effects on ranking in `src/co_scientist/supervisor/supervisor.py`
-- [ ] T058 [US3] Implement pause/resume (re-queue `running` tasks, respect remaining budget) in `src/co_scientist/supervisor/supervisor.py` and `task_queue.py`
-- [ ] T059 [US3] Implement CLI commands `hypotheses add`, `review add`, `hypotheses mark`, `run pause` in `src/co_scientist/cli.py`
+- [x] T055 [P] [US3] Integration test for pause, steer and resume in `tests/integration/test_us3_steering.py`
+- [x] T056 [P] [US3] Contract tests for `hypotheses add`, `review add`, `hypotheses mark`, `run pause` in `tests/contract/test_cli_us3.py`
+- [x] T057 [US3] Support scientist-authored `Hypothesis.author` and `Review.reviewer`, and `Hypothesis.scientist_mark` effects on ranking in `src/co_scientist/supervisor/supervisor.py`
+- [x] T058 [US3] Implement pause/resume (re-queue `running` tasks, respect remaining budget) in `src/co_scientist/supervisor/supervisor.py` and `task_queue.py`
+- [x] T059 [US3] Implement CLI commands `hypotheses add`, `review add`, `hypotheses mark`, `run pause` in `src/co_scientist/cli.py`
 
 ---
 

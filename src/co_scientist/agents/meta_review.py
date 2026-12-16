@@ -6,8 +6,13 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from co_scientist.agents.base import AgentContext, AgentResult, load_prompt
-from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
-from co_scientist.models.review import Review
+from co_scientist.models.hypothesis import (
+    Hypothesis,
+    HypothesisAuthor,
+    HypothesisStatus,
+    ScientistMark,
+)
+from co_scientist.models.review import Review, Reviewer
 from co_scientist.models.telemetry import AgentTask
 from co_scientist.models.tournament import Cluster, MetaReview, ResearchDirection, TournamentMatch
 
@@ -42,6 +47,34 @@ def _ranked(ctx: AgentContext) -> list[Hypothesis]:
     return sorted(ranked, key=lambda h: (-(h.elo or 0.0), h.id))
 
 
+def _scientist_input(hyps: list[Hypothesis], reviews: list[Review]) -> str:
+    """The scientist's reviews, marks and own hypotheses (User Story 3). Withheld
+    hypotheses are already left out by the caller's filters and here (FR-021)."""
+    visible = {h.id: h for h in hyps if h.status != HypothesisStatus.WITHHELD}
+
+    def name(h: Hypothesis) -> str:
+        return h.title or h.summary[:80]
+
+    lines = [
+        f"- Review of [{name(visible[r.hypothesis_id])}] ({r.verdict.value}"
+        + (f", scores {r.scores}" if r.scores else "")
+        + f"): {r.critique[:800]}"
+        for r in reviews
+        if r.reviewer == Reviewer.SCIENTIST and r.hypothesis_id in visible
+    ]
+    lines += [
+        f"- Marked {h.scientist_mark.value}: [{name(h)}]"
+        for h in visible.values()
+        if h.scientist_mark != ScientistMark.NONE
+    ]
+    lines += [
+        f"- Proposed by the scientist: [{name(h)}] ({h.status.value})"
+        for h in visible.values()
+        if h.author == HypothesisAuthor.SCIENTIST
+    ]
+    return "\n".join(lines)
+
+
 class MetaReviewAgent:
     async def run(self, task: AgentTask, ctx: AgentContext) -> AgentResult:
         kind = str(task.payload.get("kind", FEEDBACK))
@@ -57,15 +90,18 @@ class MetaReviewAgent:
         # FR-021: withheld hypotheses' critiques and debates must not flow into feedback,
         # which is injected into later prompts and exported.
         withheld = {h.id for h in hyps if h.status == HypothesisStatus.WITHHELD}
-        reviews = [
+        all_reviews = [
             r for r in ctx.memory.list(Review, run_id=ctx.run.id) if r.hypothesis_id not in withheld
-        ][-MAX_ITEMS:]
+        ]
+        # The scientist's reviews get their own section, so agent reviews never crowd them out.
+        reviews = [r for r in all_reviews if r.reviewer != Reviewer.SCIENTIST][-MAX_ITEMS:]
+        scientist_text = _scientist_input(hyps, all_reviews)
         matches = [
             m
             for m in ctx.memory.list(TournamentMatch, run_id=ctx.run.id)
             if m.a_id not in withheld and m.b_id not in withheld
         ][-MAX_ITEMS:]
-        if not reviews and not matches:
+        if not reviews and not matches and not scientist_text:
             return AgentResult(notes=["meta-review: nothing to summarize yet"])
         titles = {h.id: (h.title or h.summary[:80]) for h in hyps if h.id not in withheld}
         reviews_text = "\n".join(
@@ -85,6 +121,7 @@ class MetaReviewAgent:
             prompt.render(
                 goal=ctx.goal.describe(),
                 criteria=ctx.criteria,
+                scientist=scientist_text or "(none)",
                 reviews=reviews_text or "(none)",
                 matches=matches_text or "(none)",
                 feedback=ctx.feedback or "(none)",

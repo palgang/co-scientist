@@ -14,9 +14,9 @@ self-hosted on-premises models.
 ## Status
 
 The first feature, [`001-hypothesis-engine`](specs/001-hypothesis-engine/spec.md), is implemented
-through User Story 1 (the MVP): safety-screened goals, hypothesis generation grounded in literature,
-peer review, and an Elo tournament, driven from a CLI. User Stories 2 to 4 (the evolution and
-meta-review loop, scientist steering, live status) are specified and queued in
+through User Story 3: safety-screened goals, hypothesis generation grounded in literature, peer
+review, an Elo tournament, the evolution and meta-review loop, and scientist steering, driven from
+a CLI. User Story 4 (live status and cost) is specified and queued in
 [`tasks.md`](specs/001-hypothesis-engine/tasks.md).
 
 ## Quickstart
@@ -37,6 +37,26 @@ uv run co-scientist hypotheses list <run-id>
 uv run co-scientist hypotheses show <hypothesis-id>
 uv run co-scientist export <run-id> --format md --out results.md
 ```
+
+## Steering a run
+
+Your own input outranks the agents'. You can steer a run while it executes, or between runs; a
+running supervisor picks up each change within about a second.
+
+```bash
+uv run co-scientist hypotheses add <run-id> --summary "..." --experiment "..."
+uv run co-scientist hypotheses add <run-id> --file idea.md
+uv run co-scientist review add <hyp-id> --verdict pass --critique "..." --score novelty=5
+uv run co-scientist hypotheses mark <hyp-id> --preferred   # always debated, evolved first
+uv run co-scientist hypotheses mark <hyp-id> --rejected    # out of the tournament
+uv run co-scientist run pause <run-id>                     # pauses after in-flight tasks finish
+uv run co-scientist run start <run-id>                     # resumes without repeating work
+```
+
+A hypothesis you add is reviewed first, then competes like any other. Your reviews and marks are
+given to the meta-review agent in their own section, so they are never crowded out by the agents'
+own reviews. A review with `--verdict unsafe` withholds the hypothesis, keeping it out of the
+rankings and exports.
 
 ## Configuring models per agent
 

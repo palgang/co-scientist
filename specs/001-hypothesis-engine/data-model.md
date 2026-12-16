@@ -161,6 +161,23 @@ or `completed`.
 | attempts | int | Max 3 by default |
 | error | str \| None | |
 
+## RunControl
+
+A scientist's request to a run. A run executes in one process while the scientist steers it from
+another, so a change to a record the supervisor also writes (a hypothesis's status, a pause) is
+recorded here instead of being written directly. The supervisor applies pending controls in order
+at the top of its loop, within about a second, and stamps each `handled_at` with its `outcome`.
+A run that is not executing applies them immediately, and drops a stale pause when it next starts.
+
+| Field | Type | Notes |
+|---|---|---|
+| id | str | |
+| run_id | str | |
+| action | enum: pause, mark, scientist_review | |
+| payload | JSON | `hypothesis_id` + `mark`, or `review_id` |
+| handled_at | datetime \| None | None while pending |
+| outcome | str \| None | What the supervisor did, for the record |
+
 ## ModelCallRecord
 
 `id`, `task_id`, `agent`, `model_profile`, `provider`, `model`, `endpoint_host`, `input_tokens`,

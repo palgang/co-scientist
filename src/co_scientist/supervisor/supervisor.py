@@ -19,14 +19,16 @@ from co_scientist.agents.ranking import RankingAgent
 from co_scientist.agents.reflection import ReflectionAgent
 from co_scientist.config import AppConfig
 from co_scientist.literature import SourceCollector, build_source
-from co_scientist.memory.store import ContextMemory
-from co_scientist.models.base import AgentName
+from co_scientist.memory.store import ContextMemory, NotFoundError
+from co_scientist.models.base import AgentName, utcnow
+from co_scientist.models.control import ControlAction
 from co_scientist.models.goal import ResearchGoal, SafetyVerdict
 from co_scientist.models.hypothesis import (
     Hypothesis,
     HypothesisAuthor,
     HypothesisStatus,
     Provenance,
+    ScientistMark,
 )
 from co_scientist.models.model_config import ModelKind, ModelSettings
 from co_scientist.models.review import Review, ReviewKind, ReviewVerdict
@@ -50,6 +52,7 @@ from co_scientist.providers.registry import (
 from co_scientist.ranking import elo
 from co_scientist.ranking.pairing import Contender, converged, select_pairs, top_ids
 from co_scientist.similarity import EmbeddingSimilarity, SimilarityBackend, TfidfSimilarity
+from co_scientist.steering import apply_control, pending_controls
 from co_scientist.supervisor.budget import BudgetTracker
 from co_scientist.supervisor.safety import screen_goal
 from co_scientist.supervisor.task_queue import TaskQueue
@@ -238,11 +241,29 @@ class Supervisor:
             budget=BudgetTracker(run.config.budget, run.usage),
         )
         self._restore(state)
+        self._apply_controls(state, starting=True)
         state.budget.start_clock()
         self._seed(state)
         in_flight: dict[asyncio.Task[AgentResult], AgentTask] = {}
+        pausing = False
         try:
             while True:
+                if self._apply_controls(state):
+                    pausing = True
+                    self.on_event(
+                        f"pausing: waiting for {len(in_flight)} in-flight task(s) to finish"
+                    )
+                if pausing:
+                    if not in_flight:
+                        queue.requeue_running()
+                        run.transition(
+                            RunStatus.PAUSED,
+                            "paused by the scientist; resume with `run start`",
+                        )
+                        self.on_event(f"run {run.id} paused")
+                        break
+                    await self._wait(state, in_flight)
+                    continue
                 limit = state.budget.exhausted(run.iteration)
                 if limit is not None and limit != "iterations":
                     await self._finish(
@@ -264,14 +285,7 @@ class Supervisor:
                         if await self._round_complete(state):
                             break
                         continue
-                done, _ = await asyncio.wait(
-                    in_flight.keys(), timeout=1.0, return_when=asyncio.FIRST_COMPLETED
-                )
-                for fut in done:
-                    task = in_flight.pop(fut)
-                    self._handle(state, task, fut)
-                run.usage = state.budget.snapshot()
-                self.memory.put(run)
+                await self._wait(state, in_flight)
         except (asyncio.CancelledError, KeyboardInterrupt):
             for fut in in_flight:
                 fut.cancel()
@@ -283,6 +297,44 @@ class Supervisor:
             run.usage = state.budget.snapshot()
             self.memory.put(run)
         return run
+
+    async def _wait(
+        self, state: _RunState, in_flight: dict[asyncio.Task[AgentResult], AgentTask]
+    ) -> None:
+        """Wait up to a second for a task to finish, then record what finished."""
+        done, _ = await asyncio.wait(
+            in_flight.keys(), timeout=1.0, return_when=asyncio.FIRST_COMPLETED
+        )
+        for fut in done:
+            task = in_flight.pop(fut)
+            self._handle(state, task, fut)
+        state.run.usage = state.budget.snapshot()
+        self.memory.put(state.run)
+
+    def _apply_controls(self, state: _RunState, starting: bool = False) -> bool:
+        """Apply the scientist's pending requests in order. True when one asks to pause.
+
+        A pause requested while no process was executing the run is stale, so it is dropped
+        when the run starts; marks and reviews made meanwhile still apply.
+        """
+        pause = False
+        for control in pending_controls(self.memory, state.run.id):
+            if control.action == ControlAction.PAUSE:
+                if starting:
+                    outcome = "ignored: the run was not executing when it was requested"
+                else:
+                    pause = True
+                    outcome = "pausing after in-flight tasks finish"
+            else:
+                try:
+                    outcome = apply_control(self.memory, control)
+                except (ValueError, NotFoundError) as exc:
+                    outcome = f"not applied: {exc}"
+            control.handled_at = utcnow()
+            control.outcome = outcome
+            self.memory.put(control)
+            self.on_event(f"scientist {control.action.value}: {outcome}")
+        return pause
 
     def _restore(self, state: _RunState) -> None:
         """Rebuild in-memory progress markers from persisted records (resume)."""
@@ -306,7 +358,12 @@ class Supervisor:
 
     def _seed(self, state: _RunState) -> None:
         run, goal = state.run, state.goal
-        if self.memory.list(Hypothesis, run_id=run.id) or state.queue.tasks():
+        if any(t.status != TaskStatus.QUEUED for t in state.queue.tasks()):
+            return  # resuming: everything below already happened
+        if any(
+            h.provenance.method == "scientist_seed"
+            for h in self.memory.list(Hypothesis, run_id=run.id)
+        ):
             return
         for text in goal.seed_hypotheses:
             h = Hypothesis(
@@ -352,9 +409,14 @@ class Supervisor:
             if h.status == HypothesisStatus.RANKED and h.elo is not None
         ]
 
-    def _ranked_top(self, state: _RunState, limit: int) -> list[Hypothesis]:
-        pool = sorted(self._pool(state), key=lambda h: (-(h.elo or 0.0), h.id))
-        return pool[:limit]
+    def _ranked_top(
+        self, state: _RunState, limit: int, preferred_first: bool = False
+    ) -> list[Hypothesis]:
+        def key(h: Hypothesis) -> tuple[bool, float, str]:
+            pinned = preferred_first and h.scientist_mark == ScientistMark.PREFERRED
+            return (not pinned, -(h.elo or 0.0), h.id)
+
+        return sorted(self._pool(state), key=key)[:limit]
 
     def _schedule(
         self, state: _RunState, in_flight: dict[asyncio.Task[AgentResult], AgentTask]
@@ -428,7 +490,8 @@ class Supervisor:
         remaining = target - produced
         if remaining <= 0:
             return False
-        top = self._ranked_top(state, max(config.debate_top_k, 2))
+        # The scientist's preferred hypotheses are evolved first.
+        top = self._ranked_top(state, max(config.debate_top_k, 2), preferred_first=True)
         clusters = {h.id: h.cluster_id for h in top}
         for _ in range(min(capacity, remaining)):
             strategy = EVOLUTION_CYCLE[state.evolution_turn % len(EVOLUTION_CYCLE)]
@@ -489,6 +552,7 @@ class Supervisor:
             played=played,
             busy=busy,
             rng=self.rng,
+            pinned=[h.id for h in pool if h.scientist_mark == ScientistMark.PREFERRED],
         )
         for pair in pairs:
             state.queue.enqueue(
