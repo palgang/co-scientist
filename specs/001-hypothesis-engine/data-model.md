@@ -124,6 +124,31 @@ or `completed`.
 | source_ids | list[str] | Evidence used |
 | iteration | int \| None | Run iteration it was recorded in; scopes per-iteration feedback and deep verification |
 
+An unsafe verdict is the authority, not the hypothesis status it causes. The status is set by a
+`RunControl` the supervisor applies between loop passes, so for a moment a hypothesis with an
+unsafe review is still `ranked`. Everything that could publish one — the meta-review's feedback
+and overview, and the export — reads the reviews as well as the status, so that window cannot
+leak (FR-021). Because prose cannot be filtered by id, the export drops whole any meta-review
+written before the most recent withholding.
+
+One set of withheld ids serves every path that could publish: the leaderboard, the clusters, the
+scientist's own section and the reviews. A cluster label or a mark is as much of a leak as a
+summary, so none of them is filtered by status alone.
+
+Applying a rejection or a withholding also drops that hypothesis's queued tasks, so a removed
+hypothesis stops buying model calls whose results are discarded. Claiming a task re-reads it
+inside the write lock and gives up if it is no longer queued, so a cancellation that committed
+first is honoured instead of being overwritten with `running`; the supervisor then releases the
+budget it had reserved for that task. A task already running is not stopped; its result is
+discarded when it returns.
+
+An `unsafe` review and the control that withholds its hypothesis are written in one transaction.
+Until the control is applied the hypothesis still carries its old status, and the tournament pool
+goes by status, so a review committed on its own would leave a window in which a running
+supervisor could schedule and pay for matches on it, and a process that died in that window would
+leave the review stored with nothing to act on it. Reviews with any other verdict change no
+status and need no control.
+
 ## TournamentMatch
 
 | Field | Type | Notes |
@@ -166,8 +191,55 @@ clusters are superseded and are ignored for duplicate flags, feedback, overviews
 | attempts | int | Max 3 by default |
 | error | str \| None | |
 
+## RunControl
+
+A scientist's request to a run. A run executes in one process while the scientist steers it from
+another, so a change to a record the supervisor also writes (a hypothesis's status, a pause) is
+recorded here instead of being written directly. The supervisor applies pending controls in order
+at the top of its loop, within about a second, and stamps each `handled_at` with its `outcome`.
+A run that is not executing applies them immediately, and drops a stale pause when it next starts.
+
+A control must never be left pending on a run that will not execute again. Two processes share
+one SQLite workspace, so reading the run's status and acting on that reading is not safe on its
+own: the run can finish in between, and checking a second time only makes the window smaller.
+Both sides therefore take the workspace's write lock for the sequence (`BEGIN IMMEDIATE`, via
+`ContextMemory.transaction`). The scientist's writer decides and writes inside one transaction;
+the run drains pending controls and transitions to its terminal status inside another. Exactly
+one of the two commits first, and the other sees the result: either the drain applies the
+control, or the writer finds a finished run and applies it itself. A pause closed by either path
+records that it was ignored, since a finished run cannot pause. Adding a hypothesis is the same
+sequence — check, write the hypothesis, queue its review — and takes the same lock, so a
+hypothesis is never stranded on a run that has ended.
+
+The overview is written outside that lock, because it calls a model and a transaction must not
+be held across network I/O. Two things follow. A meta-review prompt is a snapshot, so a
+hypothesis can be withheld while the model is writing; the agent re-reads the withheld set when
+the call returns and throws the result away if it grew, because prose generated from a stale
+snapshot cannot be filtered by id afterwards. And a hypothesis can be added during that same
+window; the terminal transaction closes any hypothesis still awaiting its first review, with a
+reason, rather than leaving it looking like a contender on a run that will never execute again.
+
+| Field | Type | Notes |
+|---|---|---|
+| id | str | |
+| run_id | str | |
+| action | enum: pause, mark, scientist_review | |
+| payload | JSON | `hypothesis_id` + `mark`, or `review_id` |
+| handled_at | datetime \| None | None while pending |
+| outcome | str \| None | What the supervisor did, for the record |
+
 ## ModelCallRecord
 
 `id`, `task_id`, `agent`, `model_profile`, `provider`, `model`, `endpoint_host`, `input_tokens`,
 `output_tokens`, `cache_read_tokens`, `duration_ms`, `stop_reason`, `structured_output_mode`
-(native or prompted), `estimated_cost_usd` (None when pricing is unknown). Never stores credentials.
+(native or prompted), `estimated_cost_usd` (None when pricing is unknown), `error` (None on
+success; set on a failed call, whose token counts stay zero and whose cost is therefore 0.0 when
+the profile has pricing, and None only when pricing is unknown, so a failure is never counted as
+a call of unknown price). `duration_ms` on a failed call covers that attempt alone, not the tool
+execution of earlier turns. A task that spent nothing is also kept out of the per-agent spend
+estimate: an estimate of zero reserves nothing, and the reservation is what stops concurrent tasks
+jointly overshooting the budget (SC-005). Before an agent has produced any priced call, its cost
+estimate is the default token estimate times the highest output price per token among the run's
+profiles — the dearest profile, because reserving too little is what lets concurrent tasks
+overshoot a cost-only budget, while reserving too much only delays a task. With no priced profile
+the assumption stays zero and the token budget is the only guard. Never stores credentials.

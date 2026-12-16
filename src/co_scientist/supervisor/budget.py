@@ -31,8 +31,13 @@ class BudgetTracker:
         budget: Budget,
         usage: BudgetUsage | None = None,
         clock: Callable[[], float] = time.monotonic,
+        cost_per_token: float = 0.0,
     ) -> None:
         self.budget = budget
+        # What a token is assumed to cost until this agent has produced a priced call. Without
+        # it a cost-only budget reserves nothing for the first tasks, and concurrent tasks can
+        # together spend past the limit before the first sample arrives (SC-005).
+        self.cost_per_token = cost_per_token
         self.usage = usage.model_copy() if usage else BudgetUsage()
         self._clock = clock
         self._segment_start: float | None = None
@@ -60,16 +65,17 @@ class BudgetTracker:
     # estimates --------------------------------------------------------------
     def estimate(self, agent: str) -> tuple[int, float]:
         """Expected spend of one task: the agent's running average, else the average over the
-        agents seen so far, else a fixed default."""
+        agents seen so far, else a fixed default priced at `cost_per_token`."""
         if agent in self._avg_tokens:
-            return int(self._avg_tokens[agent]), self._avg_cost.get(agent, 0.0)
+            tokens = int(self._avg_tokens[agent])
+            return tokens, self._avg_cost.get(agent, tokens * self.cost_per_token)
         if self._avg_tokens:
             n = len(self._avg_tokens)
             return (
                 int(sum(self._avg_tokens.values()) / n),
                 sum(self._avg_cost.values()) / n,
             )
-        return DEFAULT_TASK_TOKEN_ESTIMATE, 0.0
+        return DEFAULT_TASK_TOKEN_ESTIMATE, DEFAULT_TASK_TOKEN_ESTIMATE * self.cost_per_token
 
     def finalization_reserve(self) -> tuple[float, float]:
         """Tokens and cost held back for finalization, bounded by a share of each limit."""
@@ -126,9 +132,18 @@ class BudgetTracker:
             self.usage.cost_usd += cost
 
     def finish(self, task_id: str, agent: str, tokens: int, cost: float) -> None:
-        """Release a task's reservation and update the per-agent estimate."""
+        """Release a task's reservation and update the per-agent estimate.
+
+        A task that spent nothing says nothing about what this agent's tasks cost: its call
+        failed before the model answered, or it stopped before calling at all. Folding that
+        zero into the average would drive the estimate towards zero, and an estimate of zero
+        reserves nothing, so every later task would pass the budget check whatever is left
+        (SC-005). The reservation is released either way.
+        """
         self._reserved_tokens.pop(task_id, None)
         self._reserved_cost.pop(task_id, None)
+        if tokens <= 0:
+            return
         n = self._counts.get(agent, 0) + 1
         self._counts[agent] = n
         prev_t = self._avg_tokens.get(agent, float(tokens))

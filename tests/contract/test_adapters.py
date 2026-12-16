@@ -14,7 +14,7 @@ from co_scientist.models.model_config import ModelSettings
 from co_scientist.providers.base import Message, ProviderError, StopKind, ToolSpec
 from co_scientist.providers.registry import AgentLLM, ProviderRegistry
 from tests.fixtures.scripted import Reply, ScriptedScientist
-from tests.fixtures.stub_servers import StubServer, stub_server
+from tests.fixtures.stub_servers import StubServer, embed_text, stub_server
 
 
 class Verdict(BaseModel):
@@ -179,5 +179,6 @@ async def test_embeddings_over_openai_protocol() -> None:
             "t",
         )
         response = await ProviderRegistry(cfg.profiles).get("e").embed(["ab", "abcd"])
-        assert response.vectors == [[2.0, 1.0], [4.0, 1.0]]
+        assert response.vectors == [embed_text("ab"), embed_text("abcd")]
+        assert response.vectors[0] != response.vectors[1]
         assert response.usage.input_tokens == 1

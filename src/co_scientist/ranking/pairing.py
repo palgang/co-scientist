@@ -41,13 +41,15 @@ def select_pairs(
     played: Iterable[tuple[str, str]] = (),
     busy: Iterable[str] = (),
     rng: random.Random | None = None,
+    pinned: Iterable[str] = (),
 ) -> list[Pair]:
     """Choose up to n pairs.
 
     Prefers hypotheses with few matches, opponents in the same cluster, and pairs not played yet.
     Never pairs a hypothesis with itself or with a flagged duplicate, and never uses a hypothesis
     in more than one pair per call (or one already busy in a running match). Pairs where both
-    sides are in the current top_k use the debate format.
+    sides are in the current top_k use the debate format. `pinned` hypotheses (the scientist's
+    preferred ones) count as top_k whatever their rating, so they are always debated.
     """
     rng = rng or random.Random(0)
     dup = {_key(a, b) for a, b in duplicates}
@@ -56,9 +58,12 @@ def select_pairs(
         k = _key(x, y)
         played_counts[k] = played_counts.get(k, 0) + 1
     used = set(busy)
-    top = set(top_ids(pool, top_k))
+    pins = set(pinned)
+    top = set(top_ids(pool, top_k)) | (pins & {c.id for c in pool})
     candidates = [c for c in pool if c.id not in used]
-    order = sorted(candidates, key=lambda c: (c.matches_played, rng.random()))
+    # Pinned contenders are picked first, so a preferred hypothesis gets a slot whenever one
+    # is free, not only the debate format once chosen.
+    order = sorted(candidates, key=lambda c: (c.id not in pins, c.matches_played, rng.random()))
     pairs: list[Pair] = []
     for a in order:
         if len(pairs) >= n:

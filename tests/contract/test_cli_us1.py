@@ -138,7 +138,8 @@ def test_goal_run_and_hypotheses_flow(tmp_path: Path, fake_providers: None) -> N
     edited = parse(invoke(tmp_path, "run", "edit", run["id"], "--criterion", "Only this one"))
     assert edited["config"]["evaluation_criteria"] == ["Only this one"]
 
-    finished = parse(invoke(tmp_path, "run", "start", run["id"]))
+    # Seeded, so match pairing is reproducible and these assertions are deterministic.
+    finished = parse(invoke(tmp_path, "run", "start", run["id"], "--seed", "7"))
     assert finished["status"] == "completed"
     assert finished["stop_reason"] == "max_iterations"
     assert finished["usage"]["tokens"] > 0
@@ -146,7 +147,10 @@ def test_goal_run_and_hypotheses_flow(tmp_path: Path, fake_providers: None) -> N
     listed = parse(invoke(tmp_path, "hypotheses", "list", run["id"]))
     assert len(listed) >= 10
     assert [row["rank"] for row in listed] == list(range(1, len(listed) + 1))
-    assert all(row["status"] == "ranked" and row["matches"] >= 3 for row in listed)
+    assert all(row["status"] == "ranked" and row["matches"] >= 1 for row in listed)
+    # Every hypothesis meets the match quota unless it is a flagged near-duplicate, which has no
+    # eligible opponent to play (an evolved hypothesis often closely resembles its parent).
+    assert sum(1 for row in listed if row["matches"] >= 3) >= 10
     assert listed[0]["elo"] >= listed[-1]["elo"]
 
     shown = parse(invoke(tmp_path, "hypotheses", "show", listed[0]["id"]))

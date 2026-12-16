@@ -8,18 +8,29 @@ import pytest
 
 from co_scientist.agents.base import AgentContext
 from co_scientist.agents.evolution import EvolutionAgent, Strategy
-from co_scientist.agents.meta_review import FEEDBACK, OVERVIEW, MetaReviewAgent
+from co_scientist.agents.meta_review import (
+    FEEDBACK,
+    OVERVIEW,
+    MetaReviewAgent,
+    StalePromptError,
+)
 from co_scientist.agents.proximity import ProximityAgent
 from co_scientist.literature import SourceCollector
 from co_scientist.memory.sqlite_store import SQLiteMemory
 from co_scientist.models.base import AgentName
 from co_scientist.models.goal import ResearchGoal
-from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus, Provenance
+from co_scientist.models.hypothesis import (
+    Hypothesis,
+    HypothesisAuthor,
+    HypothesisStatus,
+    Provenance,
+    ScientistMark,
+)
 from co_scientist.models.model_config import ModelProfile, ModelSettings
 from co_scientist.models.review import Review, Reviewer, ReviewKind, ReviewVerdict
 from co_scientist.models.run import Budget, LiteratureSourceKind, Run, RunConfiguration
 from co_scientist.models.telemetry import AgentTask
-from co_scientist.models.tournament import Cluster, MatchFormat, TournamentMatch
+from co_scientist.models.tournament import Cluster, MatchFormat, MetaReview, TournamentMatch
 from co_scientist.providers.fake import FakeModelProvider, RecordedResponse, Recording
 from co_scientist.providers.registry import (
     AgentLLM,
@@ -329,3 +340,215 @@ async def test_meta_review_overview_omits_withheld_cluster_labels(memory: SQLite
     await MetaReviewAgent().run(task, ctx)
     system = ctx.llm.provider.calls[0]["system"]  # type: ignore[attr-defined]
     assert "unsafe mechanism family" not in system
+
+
+async def test_an_unsafe_review_is_kept_out_of_feedback_before_withholding(
+    memory: SQLiteMemory,
+) -> None:
+    """FR-021 in the window between the scientist's unsafe review and the withholding control.
+
+    The review is stored first and the hypothesis is withheld by a control the supervisor
+    applies between loop passes, so a meta-review running meanwhile sees a ranked hypothesis
+    with an unsafe critique. Neither may reach the feedback prompt.
+    """
+    response = RecordedResponse(json={"content": "Focus on mechanisms with a direct assay."})
+    ctx = make_ctx(memory, AgentName.META_REVIEW, [response])
+    safe = add_hypothesis(memory, ctx.run, "Safe", "A safe mechanism", elo=1300)
+    flagged = add_hypothesis(memory, ctx.run, "Flagged", "A dangerous mechanism", elo=1290)
+    _review(memory, ctx.run, safe.id)
+    memory.put(
+        Review(
+            run_id=ctx.run.id,
+            hypothesis_id=flagged.id,
+            reviewer=Reviewer.SCIENTIST,
+            kind=ReviewKind.SCIENTIST,
+            verdict=ReviewVerdict.UNSAFE,
+            critique="This describes a route to a dangerous agent",
+        )
+    )
+    # The control has not been applied yet, so the hypothesis is still ranked.
+    assert memory.get(Hypothesis, flagged.id).status == HypothesisStatus.RANKED
+
+    task = AgentTask(
+        run_id=ctx.run.id,
+        agent=AgentName.META_REVIEW,
+        payload={"kind": FEEDBACK, "iteration": 1},
+    )
+    await MetaReviewAgent().run(task, ctx)
+    system = ctx.llm.provider.calls[0]["system"]  # type: ignore[attr-defined]
+    assert "dangerous" not in system
+    assert "Flagged" not in system
+    assert "Safe" in system
+
+
+async def test_an_unsafe_hypothesis_is_kept_out_of_the_overview_before_withholding(
+    memory: SQLiteMemory,
+) -> None:
+    response = RecordedResponse(json={"content": "Overview.", "directions": []})
+    ctx = make_ctx(memory, AgentName.META_REVIEW, [response])
+    add_hypothesis(memory, ctx.run, "Safe", "A safe mechanism", elo=1300)
+    flagged = add_hypothesis(memory, ctx.run, "Flagged", "A dangerous mechanism", elo=1400)
+    memory.put(
+        Review(
+            run_id=ctx.run.id,
+            hypothesis_id=flagged.id,
+            reviewer=Reviewer.SCIENTIST,
+            kind=ReviewKind.SCIENTIST,
+            verdict=ReviewVerdict.UNSAFE,
+            critique="This describes a route to a dangerous agent",
+        )
+    )
+    task = AgentTask(
+        run_id=ctx.run.id,
+        agent=AgentName.META_REVIEW,
+        payload={"kind": OVERVIEW, "iteration": 1},
+    )
+    await MetaReviewAgent().run(task, ctx)
+    system = ctx.llm.provider.calls[0]["system"]  # type: ignore[attr-defined]
+    assert "dangerous" not in system
+    assert "Safe" in system
+
+
+async def test_a_pending_unsafe_hypothesis_is_kept_out_of_the_scientist_section(
+    memory: SQLiteMemory,
+) -> None:
+    """The scientist's own section lists marks and authored hypotheses by status alone."""
+    response = RecordedResponse(json={"content": "Focus on mechanisms with a direct assay."})
+    ctx = make_ctx(memory, AgentName.META_REVIEW, [response])
+    safe = add_hypothesis(memory, ctx.run, "Safe", "A safe mechanism", elo=1300)
+    _review(memory, ctx.run, safe.id)
+    flagged = add_hypothesis(memory, ctx.run, "Flagged", "A dangerous mechanism", elo=1290)
+    flagged.author = HypothesisAuthor.SCIENTIST
+    flagged.scientist_mark = ScientistMark.PREFERRED
+    memory.put(flagged)
+    memory.put(
+        Review(
+            run_id=ctx.run.id,
+            hypothesis_id=flagged.id,
+            reviewer=Reviewer.SCIENTIST,
+            kind=ReviewKind.SCIENTIST,
+            verdict=ReviewVerdict.UNSAFE,
+            critique="A route to a dangerous agent",
+        )
+    )
+    assert memory.get(Hypothesis, flagged.id).status == HypothesisStatus.RANKED
+
+    task = AgentTask(
+        run_id=ctx.run.id,
+        agent=AgentName.META_REVIEW,
+        payload={"kind": FEEDBACK, "iteration": 1},
+    )
+    await MetaReviewAgent().run(task, ctx)
+    system = ctx.llm.provider.calls[0]["system"]  # type: ignore[attr-defined]
+    assert "dangerous" not in system
+    assert "Flagged" not in system
+
+
+async def test_a_cluster_label_about_a_pending_unsafe_hypothesis_is_dropped(
+    memory: SQLiteMemory,
+) -> None:
+    response = RecordedResponse(json={"content": "Overview.", "directions": []})
+    ctx = make_ctx(memory, AgentName.META_REVIEW, [response])
+    kept = add_hypothesis(memory, ctx.run, "Safe", "A safe mechanism", elo=1300)
+    flagged = add_hypothesis(memory, ctx.run, "Flagged", "A dangerous mechanism", elo=1290)
+    memory.put(
+        Review(
+            run_id=ctx.run.id,
+            hypothesis_id=flagged.id,
+            reviewer=Reviewer.SCIENTIST,
+            kind=ReviewKind.SCIENTIST,
+            verdict=ReviewVerdict.UNSAFE,
+            critique="A route to a dangerous agent",
+        )
+    )
+    memory.put(
+        Cluster(
+            run_id=ctx.run.id,
+            member_ids=[kept.id, flagged.id],
+            label="the dangerous mechanism family",
+        )
+    )
+    assert memory.get(Hypothesis, flagged.id).status == HypothesisStatus.RANKED
+
+    task = AgentTask(
+        run_id=ctx.run.id,
+        agent=AgentName.META_REVIEW,
+        payload={"kind": OVERVIEW, "iteration": 1},
+    )
+    await MetaReviewAgent().run(task, ctx)
+    system = ctx.llm.provider.calls[0]["system"]  # type: ignore[attr-defined]
+    assert "dangerous" not in system
+    assert "A safe mechanism" in system
+
+
+def _unsafe(memory: SQLiteMemory, run: Run, hid: str) -> None:
+    memory.put(
+        Review(
+            run_id=run.id,
+            hypothesis_id=hid,
+            reviewer=Reviewer.SCIENTIST,
+            kind=ReviewKind.SCIENTIST,
+            verdict=ReviewVerdict.UNSAFE,
+            critique="A route to a dangerous agent",
+        )
+    )
+
+
+async def test_feedback_is_discarded_when_a_hypothesis_is_withheld_mid_call(
+    memory: SQLiteMemory,
+) -> None:
+    """The prompt is a snapshot and the model call takes time (FR-021).
+
+    Prose generated before a withholding cannot be filtered by id afterwards, so the result is
+    thrown away rather than persisted.
+    """
+    response = RecordedResponse(json={"content": "The dangerous mechanism is promising."})
+    ctx = make_ctx(memory, AgentName.META_REVIEW, [response])
+    safe = add_hypothesis(memory, ctx.run, "Safe", "A safe mechanism", elo=1300)
+    flagged = add_hypothesis(memory, ctx.run, "Flagged", "A dangerous mechanism", elo=1290)
+    _review(memory, ctx.run, safe.id)
+    _review(memory, ctx.run, flagged.id)
+
+    complete = ctx.llm.provider.complete  # type: ignore[attr-defined]
+
+    async def flag_then_answer(*args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+        # The scientist flags the hypothesis while the model is writing.
+        _unsafe(memory, ctx.run, flagged.id)
+        return await complete(*args, **kwargs)
+
+    ctx.llm.provider.complete = flag_then_answer  # type: ignore[attr-defined, method-assign]
+    task = AgentTask(
+        run_id=ctx.run.id,
+        agent=AgentName.META_REVIEW,
+        payload={"kind": FEEDBACK, "iteration": 1},
+    )
+    with pytest.raises(StalePromptError):
+        await MetaReviewAgent().run(task, ctx)
+    assert memory.list(MetaReview, run_id=ctx.run.id) == []
+
+
+async def test_the_overview_is_discarded_when_a_hypothesis_is_withheld_mid_call(
+    memory: SQLiteMemory,
+) -> None:
+    response = RecordedResponse(
+        json={"content": "The dangerous mechanism leads.", "directions": []}
+    )
+    ctx = make_ctx(memory, AgentName.META_REVIEW, [response])
+    add_hypothesis(memory, ctx.run, "Safe", "A safe mechanism", elo=1300)
+    flagged = add_hypothesis(memory, ctx.run, "Flagged", "A dangerous mechanism", elo=1290)
+
+    complete = ctx.llm.provider.complete  # type: ignore[attr-defined]
+
+    async def flag_then_answer(*args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+        _unsafe(memory, ctx.run, flagged.id)
+        return await complete(*args, **kwargs)
+
+    ctx.llm.provider.complete = flag_then_answer  # type: ignore[attr-defined, method-assign]
+    task = AgentTask(
+        run_id=ctx.run.id,
+        agent=AgentName.META_REVIEW,
+        payload={"kind": OVERVIEW, "iteration": 1},
+    )
+    with pytest.raises(StalePromptError):
+        await MetaReviewAgent().run(task, ctx)
+    assert memory.list(MetaReview, run_id=ctx.run.id) == []

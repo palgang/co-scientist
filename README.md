@@ -14,10 +14,9 @@ self-hosted on-premises models.
 ## Status
 
 The first feature, [`001-hypothesis-engine`](specs/001-hypothesis-engine/spec.md), is implemented
-through User Story 1 (the MVP): safety-screened goals, hypothesis generation grounded in literature,
-peer review, and an Elo tournament, driven from a CLI. User Stories 2 to 4 (the evolution and
-meta-review loop, scientist steering, live status) are specified and queued in
-[`tasks.md`](specs/001-hypothesis-engine/tasks.md).
+in full: safety-screened goals, hypothesis generation grounded in literature, peer review, an Elo
+tournament, the evolution and meta-review loop, scientist steering, and live status with a full
+cost audit, driven from a CLI.
 
 ## Quickstart
 
@@ -33,10 +32,49 @@ uv run co-scientist goal new "Explain stress-induced nutrient uptake in plants" 
   --constraint "Experiments must be feasible in a standard wet lab"
 uv run co-scientist run plan <goal-id> --budget-cost 5 --max-iterations 1
 uv run co-scientist run start <run-id> --follow
+uv run co-scientist status <run-id> --top 10
 uv run co-scientist hypotheses list <run-id>
 uv run co-scientist hypotheses show <hypothesis-id>
 uv run co-scientist export <run-id> --format md --out results.md
 ```
+
+## Steering a run
+
+Your own input outranks the agents'. You can steer a run while it executes, or between runs; a
+running supervisor picks up each change within about a second.
+
+```bash
+uv run co-scientist hypotheses add <run-id> --summary "..." --experiment "..."
+uv run co-scientist hypotheses add <run-id> --file idea.md
+uv run co-scientist review add <hyp-id> --verdict pass --critique "..." --score novelty=5
+uv run co-scientist hypotheses mark <hyp-id> --preferred   # first pick for matches and evolution
+uv run co-scientist hypotheses mark <hyp-id> --rejected    # out of the tournament
+uv run co-scientist run pause <run-id>                     # pauses after in-flight tasks finish
+uv run co-scientist run start <run-id>                     # resumes without repeating work
+```
+
+## Watching a run
+
+`status` works while a run executes and after it stops, in a second terminal:
+
+```bash
+uv run co-scientist status <run-id> --top 10
+```
+
+It shows the leaderboard, each configured budget limit with what is used and what is left, and the
+task counts per agent, plus how many model calls were made and how many failed. Every completion
+call an agent makes is recorded with its agent, task, model, endpoint host, token counts, duration
+and estimated cost (none when the profile has no pricing, as with a local model), so a run's cost
+can be audited afterwards. A failed call is recorded too, with its error and no cost.
+
+One gap: if you configure an `embedding_model`, the Proximity agent's embedding calls are not yet
+recorded or counted against the budget, so they do not appear in `status`. The default similarity
+backend is TF-IDF and makes no model calls, so this only affects runs with an embedding profile.
+
+A hypothesis you add is reviewed first, then competes like any other. Your reviews and marks are
+given to the meta-review agent in their own section, so they are never crowded out by the agents'
+own reviews. A review with `--verdict unsafe` withholds the hypothesis, keeping it out of the
+rankings and exports.
 
 ## Configuring models per agent
 
@@ -72,6 +110,22 @@ and cost reporting.
 - **Ranking** runs an Elo tournament: single-turn comparisons, and multi-turn debates at the top.
 - Everything is persisted in SQLite: hypotheses with full provenance, reviews, matches, retrieved
   sources and every model call with its tokens, duration and cost.
+
+## Does it actually help?
+
+The engine's mechanical claims are checked by the test suite and by the quickstart walkthrough,
+which drives the real CLI against local stub servers so every scenario can be run without
+credentials:
+
+```bash
+uv run python scripts/quickstart_walkthrough.py
+```
+
+Whether the loop produces *better science* than asking the same model once is a separate question
+that no test can settle. [`docs/evaluation.md`](docs/evaluation.md) is the pre-registered protocol
+for putting it to domain experts: blinded side-by-side comparisons, a fixed analysis, and a
+published result whether it passes or fails. It has not been run yet, so the repository makes no
+claim about hypothesis quality.
 
 ## Spec-driven development
 
