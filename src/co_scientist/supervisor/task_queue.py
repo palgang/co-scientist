@@ -41,13 +41,24 @@ class TaskQueue:
         queued = self.queued()
         return queued[0] if queued else None
 
-    def claim(self, task: AgentTask) -> AgentTask:
-        task.status = TaskStatus.RUNNING
-        task.attempts += 1
-        task.started_at = utcnow()
-        task.error = None
-        self.memory.put(task)
-        return task
+    def claim(self, task: AgentTask) -> AgentTask | None:
+        """Take a queued task, or None if it is no longer queued.
+
+        The scientist can cancel a task from another process between the read that chose it and
+        this write. The task is re-read inside the workspace's write lock, so a cancellation
+        that committed first is seen here instead of being overwritten with RUNNING, which
+        would charge a model call for work that is no longer wanted.
+        """
+        with self.memory.transaction():
+            fresh = self.memory.find(AgentTask, task.id)
+            if fresh is None or fresh.status != TaskStatus.QUEUED:
+                return None
+            fresh.status = TaskStatus.RUNNING
+            fresh.attempts += 1
+            fresh.started_at = utcnow()
+            fresh.error = None
+            self.memory.put(fresh)
+            return fresh
 
     def complete(self, task: AgentTask) -> None:
         task.status = TaskStatus.DONE

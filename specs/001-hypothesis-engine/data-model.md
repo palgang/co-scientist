@@ -134,10 +134,19 @@ One set of withheld ids serves every path that could publish: the leaderboard, t
 scientist's own section and the reviews. A cluster label or a mark is as much of a leak as a
 summary, so none of them is filtered by status alone.
 
-Applying a rejection or a withholding also drops that hypothesis's queued tasks: a queued task is
-claimed without re-reading its hypothesis, so otherwise a removed hypothesis would keep buying
-model calls whose results are discarded. A task already running is not stopped; its result is
+Applying a rejection or a withholding also drops that hypothesis's queued tasks, so a removed
+hypothesis stops buying model calls whose results are discarded. Claiming a task re-reads it
+inside the write lock and gives up if it is no longer queued, so a cancellation that committed
+first is honoured instead of being overwritten with `running`; the supervisor then releases the
+budget it had reserved for that task. A task already running is not stopped; its result is
 discarded when it returns.
+
+An `unsafe` review and the control that withholds its hypothesis are written in one transaction.
+Until the control is applied the hypothesis still carries its old status, and the tournament pool
+goes by status, so a review committed on its own would leave a window in which a running
+supervisor could schedule and pay for matches on it, and a process that died in that window would
+leave the review stored with nothing to act on it. Reviews with any other verdict change no
+status and need no control.
 
 ## TournamentMatch
 
@@ -224,4 +233,8 @@ the profile has pricing, and None only when pricing is unknown, so a failure is 
 a call of unknown price). `duration_ms` on a failed call covers that attempt alone, not the tool
 execution of earlier turns. A task that spent nothing is also kept out of the per-agent spend
 estimate: an estimate of zero reserves nothing, and the reservation is what stops concurrent tasks
-jointly overshooting the budget (SC-005). Never stores credentials.
+jointly overshooting the budget (SC-005). Before an agent has produced any priced call, its cost
+estimate is the default token estimate times the highest output price per token among the run's
+profiles — the dearest profile, because reserving too little is what lets concurrent tasks
+overshoot a cost-only budget, while reserving too much only delays a task. With no priced profile
+the assumption stays zero and the token budget is the only guard. Never stores credentials.

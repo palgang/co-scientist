@@ -133,16 +133,22 @@ def add_review(
         critique=critique.strip(),
         scores=scores or {},
     )
-    memory.put(review)
     if verdict != ReviewVerdict.UNSAFE:
+        memory.put(review)
         return review, None
 
+    # An unsafe review and the control that withholds its hypothesis are committed together.
+    # In between, the hypothesis is still ranked and the tournament pool goes by status, so a
+    # running supervisor could schedule and pay for work on it; and a process that died in that
+    # gap would leave the review stored with nothing to act on it.
     control = RunControl(
         run_id=run.id,
         action=ControlAction.SCIENTIST_REVIEW,
         payload={"review_id": review.id},
     )
-    return review, _defer_or_apply(memory, run, control)
+    with memory.transaction():
+        memory.put(review)
+        return review, _defer_or_apply(memory, run, control)
 
 
 def mark(memory: ContextMemory, hypothesis_id: str, value: ScientistMark) -> RunControl:

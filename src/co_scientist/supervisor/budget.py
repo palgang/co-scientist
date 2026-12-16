@@ -25,8 +25,13 @@ class BudgetTracker:
         budget: Budget,
         usage: BudgetUsage | None = None,
         clock: Callable[[], float] = time.monotonic,
+        cost_per_token: float = 0.0,
     ) -> None:
         self.budget = budget
+        # What a token is assumed to cost until this agent has produced a priced call. Without
+        # it a cost-only budget reserves nothing for the first tasks, and concurrent tasks can
+        # together spend past the limit before the first sample arrives (SC-005).
+        self.cost_per_token = cost_per_token
         self.usage = usage.model_copy() if usage else BudgetUsage()
         self._clock = clock
         self._segment_start: float | None = None
@@ -54,7 +59,7 @@ class BudgetTracker:
     # estimates --------------------------------------------------------------
     def estimate(self, agent: str) -> tuple[int, float]:
         tokens = int(self._avg_tokens.get(agent, DEFAULT_TASK_TOKEN_ESTIMATE))
-        cost = self._avg_cost.get(agent, 0.0)
+        cost = self._avg_cost.get(agent, tokens * self.cost_per_token)
         return tokens, cost
 
     def can_start(self, task_id: str, agent: str) -> bool:

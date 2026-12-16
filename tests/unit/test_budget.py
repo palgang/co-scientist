@@ -1,11 +1,13 @@
 import pytest
 
-from co_scientist.models.run import Budget, BudgetUsage
+from co_scientist.models.model_config import ModelProfile, Pricing, ProviderName
+from co_scientist.models.run import Budget, BudgetUsage, RunConfiguration
 from co_scientist.supervisor.budget import (
     DEFAULT_TASK_TOKEN_ESTIMATE,
     OVERRUN_TOLERANCE,
     BudgetTracker,
 )
+from co_scientist.supervisor.supervisor import _dearest_token
 
 
 class Clock:
@@ -106,3 +108,55 @@ def test_concurrent_tasks_still_reserve_after_a_failure() -> None:
     started = [f"t{i}" for i in range(1, 10) if tracker.can_start(f"t{i}", "generation")]
     # 20_000 plus tolerance divided by the 8_000 default estimate.
     assert len(started) == 2, len(started)
+
+
+def test_a_cost_only_budget_reserves_before_the_first_priced_call() -> None:
+    """Without a price per token the cost estimate starts at zero, which reserves nothing, so
+    concurrent tasks each believe the whole remaining budget is theirs (SC-005)."""
+    # $0.0001 per token times the 8_000 default estimate is $0.80 reserved per task.
+    tracker = BudgetTracker(Budget(max_cost_usd=2.0), cost_per_token=0.0001)
+    assert tracker.estimate("generation") == (DEFAULT_TASK_TOKEN_ESTIMATE, 0.8)
+
+    started = [f"t{i}" for i in range(10) if tracker.can_start(f"t{i}", "generation")]
+    assert len(started) == 2, len(started)
+
+    # A priced call replaces the assumption with the agent's own average.
+    tracker.finish(started[0], "generation", 4_000, 0.10)
+    assert tracker.estimate("generation") == (4_000, 0.10)
+
+
+def test_without_pricing_the_assumption_stays_zero() -> None:
+    """An unpriced profile cannot be reserved against; the token budget is the only guard."""
+    tracker = BudgetTracker(Budget(max_cost_usd=2.0))
+    assert tracker.estimate("generation") == (DEFAULT_TASK_TOKEN_ESTIMATE, 0.0)
+
+
+def test_the_dearest_profile_sets_the_assumed_price() -> None:
+    """The supervisor cannot know which profile a task will use before it runs."""
+    goal = "goal_1"
+    config = RunConfiguration(
+        goal_id=goal,
+        budget=Budget(max_cost_usd=5.0),
+        default_model="cheap",
+        profiles={
+            "cheap": ModelProfile(
+                name="cheap",
+                provider=ProviderName.ANTHROPIC,
+                model="claude-haiku-5-5",
+                pricing=Pricing(input_per_mtok=0.1, output_per_mtok=0.5),
+            ),
+            "dear": ModelProfile(
+                name="dear",
+                provider=ProviderName.ANTHROPIC,
+                model="claude-opus-5-5",
+                pricing=Pricing(input_per_mtok=4.0, output_per_mtok=20.0),
+            ),
+            "unpriced": ModelProfile(
+                name="unpriced", provider=ProviderName.OPENAI_COMPATIBLE, model="local/llama"
+            ),
+        },
+    )
+    assert _dearest_token(config) == 20.0 / 1_000_000
+
+    config.profiles = {"unpriced": config.profiles["unpriced"]}
+    assert _dearest_token(config) == 0.0

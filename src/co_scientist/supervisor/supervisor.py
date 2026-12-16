@@ -58,6 +58,19 @@ from co_scientist.supervisor.safety import screen_goal
 from co_scientist.supervisor.task_queue import TaskQueue
 
 GENERATION_BATCH = 3
+
+
+def _dearest_token(config: RunConfiguration) -> float:
+    """The highest price per output token among the run's profiles, or 0 if none has pricing.
+
+    Used to reserve something for a task before that agent has produced a priced call. The
+    dearest profile is the conservative choice: reserving too little is what lets concurrent
+    tasks overshoot a cost budget, and reserving too much only delays a task.
+    """
+    prices = [p.pricing.output_per_mtok / 1_000_000 for p in config.profiles.values() if p.pricing]
+    return max(prices, default=0.0)
+
+
 GENERATION_METHODS = ("literature_exploration", "debate")
 EVOLUTION_CYCLE = (
     Strategy.GROUNDING,
@@ -238,7 +251,9 @@ class Supervisor:
             goal=goal,
             plans=plans,
             queue=queue,
-            budget=BudgetTracker(run.config.budget, run.usage),
+            budget=BudgetTracker(
+                run.config.budget, run.usage, cost_per_token=_dearest_token(run.config)
+            ),
         )
         self._restore(state)
         self._apply_controls(state, starting=True)
@@ -589,9 +604,14 @@ class Supervisor:
             task = state.queue.peek()
             if task is None or not state.budget.can_start(task.id, task.agent.value):
                 break
-            state.queue.claim(task)
-            fut = asyncio.create_task(self._run_agent(state, task))
-            in_flight[fut] = task
+            claimed = state.queue.claim(task)
+            if claimed is None:
+                # The scientist cancelled it between the read and the claim; it is gone from
+                # the queue, so the next pass picks up whatever is left.
+                state.budget.release(task.id)
+                continue
+            fut = asyncio.create_task(self._run_agent(state, claimed))
+            in_flight[fut] = claimed
             started += 1
         return started
 
@@ -867,7 +887,8 @@ class Supervisor:
             payload={"kind": OVERVIEW, "iteration": state.run.iteration},
         )
         self.memory.put(task)
-        state.queue.claim(task)
+        if state.queue.claim(task) is None:  # pragma: no cover - just written, always queued
+            return
         result = None
         # A hypothesis withheld while the model was writing makes the result unusable, since
         # prose cannot be filtered by id afterwards. Writing it again from a fresh snapshot is
