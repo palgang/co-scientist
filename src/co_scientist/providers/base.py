@@ -108,6 +108,12 @@ class ModelResponse(BaseModel):
         )
 
 
+class EmbeddingResponse(BaseModel):
+    vectors: list[list[float]] = Field(default_factory=list)
+    usage: Usage = Field(default_factory=Usage)
+    model: str = ""
+
+
 class ProviderError(Exception):
     def __init__(self, message: str, retryable: bool = True) -> None:
         super().__init__(message)
@@ -152,7 +158,8 @@ class ModelProvider(ABC):
     ) -> ModelResponse:
         """One model turn (a provider may loop internally over server-tool pauses)."""
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
+    async def embed(self, texts: list[str]) -> EmbeddingResponse:
+        """Embed texts in order, reporting the usage the endpoint returned."""
         raise ProviderError(f"profile {self.profile.name!r} does not support embeddings", False)
 
     async def aclose(self) -> None:  # noqa: B027 - optional hook

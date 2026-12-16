@@ -41,11 +41,19 @@ from co_scientist.models.run import (
     StopReason,
 )
 from co_scientist.models.telemetry import AgentTask, ModelCallRecord, TaskStatus
-from co_scientist.models.tournament import Cluster, MatchFormat, MetaReview, TournamentMatch
+from co_scientist.models.tournament import (
+    Cluster,
+    MatchFormat,
+    MetaReview,
+    TournamentMatch,
+    current_clusters,
+)
 from co_scientist.providers.base import LiteratureSource, ProviderError, RefusalError
 from co_scientist.providers.registry import (
     AgentLLM,
     AgentPlan,
+    CallRecorder,
+    EmbeddingClient,
     ProviderRegistry,
     check_capabilities,
 )
@@ -134,7 +142,7 @@ class _RunState:
     generation_turn: int = 0
     evolution_turn: int = 0
     clustered: set[str] = field(default_factory=set)
-    deep_verified: set[str] = field(default_factory=set)
+    deep_verified: set[tuple[int, str]] = field(default_factory=set)  # (iteration, id)
     feedback: str = ""
     feedback_queued: set[int] = field(default_factory=set)
 
@@ -177,7 +185,18 @@ class Supervisor:
         state: _RunState | None = None,
     ) -> AgentLLM:
         name = config.model_for(agent)
-        profile = config.profiles[name]
+        return AgentLLM(
+            agent=agent,
+            profile=config.profiles[name],
+            provider=self.registry.get(name),
+            settings=self._settings(config, agent),
+            recorder=self._recorder(state, task_id),
+            run_id=run_id,
+            task_id=task_id,
+        )
+
+    def _recorder(self, state: _RunState | None, task_id: str | None) -> CallRecorder:
+        """Persist a model call and charge it to the run budget and its task."""
 
         def record(call: ModelCallRecord) -> None:
             self.memory.put(call)
@@ -190,18 +209,15 @@ class Supervisor:
                         call.estimated_cost_usd or 0.0
                     )
 
-        return AgentLLM(
-            agent=agent,
-            profile=profile,
-            provider=self.registry.get(name),
-            settings=self._settings(config, agent),
-            recorder=record,
-            run_id=run_id,
-            task_id=task_id,
-        )
+        return record
 
     def _similarity(
-        self, config: RunConfiguration, goal: ResearchGoal, llm: AgentLLM
+        self,
+        config: RunConfiguration,
+        goal: ResearchGoal,
+        llm: AgentLLM,
+        state: _RunState | None = None,
+        task_id: str | None = None,
     ) -> SimilarityBackend:
         """The backend the Proximity agent gets, per `agents.similarity`.
 
@@ -222,7 +238,16 @@ class Supervisor:
                 # stored config; judging by model is closer to what was asked than lexical overlap.
                 return ModelJudgedSimilarity(llm, goal.describe())
             assert name is not None
-            return EmbeddingSimilarity(self.registry.get(name))
+            # Metered: each embedding call is recorded and charged to the run budget.
+            client = EmbeddingClient(
+                agent=AgentName.PROXIMITY,
+                profile=config.profiles[name],
+                provider=self.registry.get(name),
+                recorder=self._recorder(state, task_id),
+                run_id=state.run.id if state is not None else None,
+                task_id=task_id,
+            )
+            return EmbeddingSimilarity(client)
         return TfidfSimilarity()
 
     # goal and planning ------------------------------------------------------
@@ -305,7 +330,18 @@ class Supervisor:
                     await self._wait(state, in_flight)
                     continue
                 limit = state.budget.exhausted(run.iteration)
-                if limit is not None and limit != "iterations":
+                if limit == "iterations":
+                    # Only reached on resume, e.g. after an interrupted overview: finish the
+                    # run without scheduling another round.
+                    await self._finish(
+                        state,
+                        RunStatus.COMPLETED,
+                        StopReason.MAX_ITERATIONS,
+                        "iteration limit reached",
+                    )
+                    break
+                if limit is not None:
+                    await self._drain(state, in_flight)
                     await self._finish(
                         state, RunStatus.STOPPED, StopReason.BUDGET, f"{limit} budget used"
                     )
@@ -395,13 +431,21 @@ class Supervisor:
                 state.feedback_queued.add(int(task.payload.get("iteration", 0)))
             if task.agent == AgentName.PROXIMITY:
                 state.clustered.update(str(i) for i in task.payload.get("hypothesis_ids", []))
+            if (
+                task.agent == AgentName.REFLECTION
+                and task.payload.get("kind") == ReviewKind.DEEP_VERIFICATION.value
+                and "iteration" in task.payload
+            ):
+                state.deep_verified.add(
+                    (int(task.payload["iteration"]), str(task.payload["hypothesis_id"]))
+                )
         for cluster in self.memory.list(Cluster, run_id=state.run.id):
             state.clustered.update(cluster.member_ids)
-        state.deep_verified = {
-            r.hypothesis_id
+        state.deep_verified.update(
+            (r.iteration, r.hypothesis_id)
             for r in self.memory.list(Review, run_id=state.run.id)
-            if r.kind == ReviewKind.DEEP_VERIFICATION
-        }
+            if r.kind == ReviewKind.DEEP_VERIFICATION and r.iteration is not None
+        )
 
     def _seed(self, state: _RunState) -> None:
         run, goal = state.run, state.goal
@@ -512,10 +556,12 @@ class Supervisor:
         pool = self._pool(state)
         if len(pool) < 2:
             return False
+        if self._pending(state, AgentName.PROXIMITY, 1):
+            # Hold evolution and ranking until the new grouping is applied, so they do not
+            # pick parents from stale clusters or spend matches on unflagged duplicates.
+            return True
         ids = {h.id for h in pool}
         if ids <= state.clustered:
-            return False
-        if self._pending(state, AgentName.PROXIMITY, 1):
             return False
         # Marked at queue time: a failed clustering is not retried for the same pool.
         state.clustered.update(ids)
@@ -523,10 +569,14 @@ class Supervisor:
         return True
 
     def _schedule_evolution(self, state: _RunState, capacity: int) -> bool:
-        """Evolve top-ranked hypotheses once each iteration past the first generation round."""
+        """Evolve top-ranked hypotheses once each iteration, after the pool has been ranked."""
         config = state.run.config
         pool = self._pool(state)
         if len(pool) < 2 or config.evolved_per_iteration <= 0:
+            return False
+        if self._pending(state, AgentName.RANKING, 1) or not self._matches_satisfied(state, pool):
+            # Parents are chosen by Elo, so the pool plays its matches first; otherwise every
+            # rating is still the initial one and the choice falls to id order.
             return False
         target = config.evolved_per_iteration * (state.run.iteration + 1)
         produced = (
@@ -586,11 +636,7 @@ class Supervisor:
             for k in ("a_id", "b_id")
         }
         played = [(m.a_id, m.b_id) for m in self.memory.list(TournamentMatch, run_id=state.run.id)]
-        duplicates = [
-            pair
-            for c in self.memory.list(Cluster, run_id=state.run.id)
-            for pair in c.duplicate_pairs
-        ]
+        duplicates = [pair for c in self._current_clusters(state) for pair in c.duplicate_pairs]
         pairs = select_pairs(
             [Contender(h.id, h.elo or 0.0, h.matches_played, h.cluster_id) for h in pool],
             n=capacity,
@@ -607,11 +653,18 @@ class Supervisor:
                 {"a_id": pair.a_id, "b_id": pair.b_id, "format": pair.format.value},
             )
 
+    def _current_clusters(self, state: _RunState) -> list[Cluster]:
+        """Clusters from the latest Proximity pass; superseded groupings are ignored."""
+        return current_clusters(
+            self.memory.list(Cluster, run_id=state.run.id),
+            self.memory.list(Hypothesis, run_id=state.run.id),
+        )
+
     def _matches_satisfied(self, state: _RunState, pool: list[Hypothesis]) -> bool:
         need = state.run.config.min_matches_per_hypothesis
         ids = {h.id for h in pool}
         blocked: dict[str, set[str]] = {h.id: {h.id} for h in pool}
-        for cluster in self.memory.list(Cluster, run_id=state.run.id):
+        for cluster in self._current_clusters(state):
             for a, b in cluster.duplicate_pairs:
                 if a in blocked and b in ids:
                     blocked[a].add(b)
@@ -662,6 +715,8 @@ class Supervisor:
                 state.run.config,
                 state.goal,
                 self.llm(state.run.config, AgentName.PROXIMITY, state.run.id, task.id, state),
+                state,
+                task.id,
             ),
             feedback=state.feedback,
             max_literature_results=state.run.config.literature_source.max_results,
@@ -696,9 +751,10 @@ class Supervisor:
                 self.on_event(f"{task.agent.value}: {len(result.hypotheses)} new hypothesis(es)")
         elif task.agent == AgentName.REFLECTION:
             for review in result.reviews:
+                review = review.model_copy(update={"iteration": state.run.iteration})
                 self.memory.put(review)
                 if review.kind == ReviewKind.DEEP_VERIFICATION:
-                    state.deep_verified.add(review.hypothesis_id)
+                    state.deep_verified.add((state.run.iteration, review.hypothesis_id))
                 self._apply_review(state, review.hypothesis_id, review.kind, review.verdict)
         elif task.agent == AgentName.RANKING:
             for match in result.matches:
@@ -771,7 +827,9 @@ class Supervisor:
         elif match.winner_id == b.id:
             winner = "b"
         after = elo.update(before[0], before[1], winner, state.run.config.elo_k)
-        match = match.model_copy(update={"elo_before": before, "elo_after": after})
+        match = match.model_copy(
+            update={"elo_before": before, "elo_after": after, "iteration": state.run.iteration}
+        )
         a.elo, b.elo = after
         a.matches_played += 1
         b.matches_played += 1
@@ -814,6 +872,14 @@ class Supervisor:
                 state, RunStatus.COMPLETED, StopReason.MAX_ITERATIONS, "iteration limit reached"
             )
             return True
+        current = top_ids(
+            [Contender(h.id, h.elo or 0.0, h.matches_played) for h in self._pool(state)],
+            run.config.debate_top_k,
+        )
+        if state.top_history and set(state.top_history[-1]) != set(current):
+            # Deep verification removed a leader after the last match, so the stable history
+            # no longer describes the leaderboard: start it over from the current leaders.
+            state.top_history.append(current)
         if converged(state.top_history, run.config.convergence_window):
             await self._finish(
                 state, RunStatus.COMPLETED, StopReason.CONVERGED, "leaderboard is stable"
@@ -822,18 +888,23 @@ class Supervisor:
         return False
 
     def _queue_deep_verification(self, state: _RunState, pool: list[Hypothesis]) -> bool:
-        """Deep-verify the leaders once each, before the iteration closes (FR-006)."""
+        """Deep-verify the current leaders once per iteration, before it closes (FR-006)."""
         limit = state.run.config.deep_verification_top_k
         if limit <= 0:
             return False
         queued = False
+        iteration = state.run.iteration
         for h in self._ranked_top(state, limit):
-            if h.id in state.deep_verified:
+            if (iteration, h.id) in state.deep_verified:
                 continue
-            state.deep_verified.add(h.id)
+            state.deep_verified.add((iteration, h.id))
             state.queue.enqueue(
                 AgentName.REFLECTION,
-                {"hypothesis_id": h.id, "kind": ReviewKind.DEEP_VERIFICATION.value},
+                {
+                    "hypothesis_id": h.id,
+                    "kind": ReviewKind.DEEP_VERIFICATION.value,
+                    "iteration": iteration,
+                },
                 priority=1,
             )
             queued = True
@@ -856,13 +927,38 @@ class Supervisor:
         )
         return True
 
+    async def _drain(
+        self, state: _RunState, in_flight: dict[asyncio.Task[AgentResult], AgentTask]
+    ) -> None:
+        """Settle outstanding work before finalizing, so the summaries run alone and inside
+        the concurrency limit. Finished tasks are handled; the rest are cancelled and go back
+        to the queue for a later resume."""
+        if not in_flight:
+            return
+        for fut, task in list(in_flight.items()):
+            if fut.done() and not fut.cancelled():
+                in_flight.pop(fut)
+                self._handle(state, task, fut)
+        for fut in in_flight:
+            fut.cancel()
+        await asyncio.gather(*in_flight.keys(), return_exceptions=True)
+        for task in in_flight.values():
+            state.budget.release(task.id)
+            state.task_tokens.pop(task.id, None)
+            state.task_cost.pop(task.id, None)
+        in_flight.clear()
+        requeued = state.queue.requeue_running()
+        if requeued:
+            self.on_event(f"stopping: returned {requeued} unfinished task(s) to the queue")
+
     async def _finish(
         self, state: _RunState, status: RunStatus, reason: StopReason, message: str
     ) -> None:
         # The run is still RUNNING here, so the scientist can write a control that the writer
-        # sees as safe to defer. The first drain runs before the overview, so an unsafe review
-        # withholds its hypothesis before anything is written about it.
+        # sees as safe to defer. The first drain runs before the closing summaries, so an
+        # unsafe review withholds its hypothesis before anything is written about it.
         self._apply_controls(state, finishing=True)
+        await self._write_final_feedback(state)
         await self._write_overview(state)
         # The last drain and the terminal transition are one transaction, which is what makes
         # the handoff safe: a steering process either commits its control first, and this drain
@@ -875,6 +971,34 @@ class Supervisor:
             state.run.stop_reason = reason
             self.memory.put(state.run)
         self.on_event(f"run {status.value}: {message}")
+
+    async def _write_final_feedback(self, state: _RunState) -> None:
+        """Feedback for an iteration the budget cut short, from the reviews and matches it
+        already has (FR-011, FR-014). Idempotent: skipped once that iteration has feedback."""
+        iteration = state.run.iteration
+        if any(
+            m.kind == FEEDBACK and m.iteration == iteration
+            for m in self.memory.list(MetaReview, run_id=state.run.id)
+        ):
+            return
+        has_results = any(
+            r.iteration == iteration for r in self.memory.list(Review, run_id=state.run.id)
+        ) or any(
+            m.iteration == iteration for m in self.memory.list(TournamentMatch, run_id=state.run.id)
+        )
+        if not has_results:
+            return
+        state.feedback_queued.add(iteration)
+        # Keep room for the overview, which matters more than this feedback.
+        result, _stale = await self._run_final(state, FEEDBACK, headroom_calls=1)
+        if result is None:
+            self.on_event("meta-review: no budget left for the unfinished iteration's feedback")
+            return
+        for meta in result.meta_reviews:
+            self.memory.put(meta)
+            state.feedback = meta.content
+        for note in result.notes:
+            self.on_event(f"meta_review: {note}")
 
     def _close_unreviewed(self, state: _RunState) -> None:
         """Close work the scientist added while the run was finishing.
@@ -902,7 +1026,8 @@ class Supervisor:
 
     async def _write_overview(self, state: _RunState) -> None:
         """The research overview is produced from whatever exists, even on a spent budget
-        (FR-012, FR-014)."""
+        (FR-012, FR-014). It uses the finalization reserve the budget kept back; when even
+        that cannot fit, a plain overview is written without a model call."""
         if not self._pool(state):
             return
         if any(
@@ -910,39 +1035,113 @@ class Supervisor:
             for m in self.memory.list(MetaReview, run_id=state.run.id)
         ):
             return
-        task = AgentTask(
-            run_id=state.run.id,
-            agent=AgentName.META_REVIEW,
-            payload={"kind": OVERVIEW, "iteration": state.run.iteration},
-        )
-        self.memory.put(task)
-        if state.queue.claim(task) is None:  # pragma: no cover - just written, always queued
+        result, stale = await self._run_final(state, OVERVIEW)
+        if stale:
+            # The scientist kept withholding hypotheses while it was written: finish without
+            # an overview rather than publish one that may describe a withheld mechanism.
+            self.on_event("meta-review: gave up on the research overview")
             return
-        result = None
-        # A hypothesis withheld while the model was writing makes the result unusable, since
-        # prose cannot be filtered by id afterwards. Writing it again from a fresh snapshot is
-        # the fix; if the scientist keeps flagging hypotheses, the run finishes without an
-        # overview rather than publishing one that may describe a withheld mechanism.
-        for attempt in range(3):
-            try:
-                result = await self.agents[AgentName.META_REVIEW].run(
-                    task, self._context(state, task)
-                )
-                break
-            except StalePromptError as exc:
-                self.on_event(f"meta-review: {exc}; writing the overview again")
-                if attempt == 2:
-                    state.queue.fail(task, f"{type(exc).__name__}: {exc}", retryable=False)
-                    self.on_event("meta-review: gave up on the research overview")
-                    return
-            except Exception as exc:  # a missing overview must not hide the run's results
-                state.queue.fail(task, f"{type(exc).__name__}: {exc}", retryable=False)
-                self.on_event(f"meta-review: could not write the research overview ({exc})")
-                return
-        if result is None:
+        if result is None or not any(m.kind == OVERVIEW for m in result.meta_reviews):
+            self.memory.put(self._local_overview(state))
+            self.on_event("meta-review: wrote a plain overview without a model call")
             return
         for meta in result.meta_reviews:
             self.memory.put(meta)
         for note in result.notes:
             self.on_event(f"meta_review: {note}")
-        state.queue.complete(task)
+
+    def _final_task(self, state: _RunState, kind: str) -> AgentTask:
+        """The queued meta-review task for this kind and iteration (left by an interrupted
+        finalization or a drained queue), or a new one."""
+        for task in state.queue.queued():
+            if (
+                task.agent == AgentName.META_REVIEW
+                and task.payload.get("kind") == kind
+                and int(task.payload.get("iteration", -1)) == state.run.iteration
+            ):
+                return task
+        task = AgentTask(
+            run_id=state.run.id,
+            agent=AgentName.META_REVIEW,
+            payload={"kind": kind, "iteration": state.run.iteration},
+        )
+        self.memory.put(task)
+        return task
+
+    async def _run_final(
+        self, state: _RunState, kind: str, headroom_calls: int = 0
+    ) -> tuple[AgentResult | None, bool]:
+        """One finalization call, within the budget's finalization reserve and the remaining
+        wall-clock time. Returns (result, stale): result is None when the call cannot fit or
+        fails, and stale is True when hypotheses kept being withheld while it was written."""
+        agent = AgentName.META_REVIEW.value
+        claimed = state.queue.claim(self._final_task(state, kind))
+        if claimed is None:  # cancelled by the scientist between the read and the claim
+            return None, False
+        task = claimed
+        remaining = state.budget.remaining_time()
+        fits = state.budget.can_start(
+            task.id, agent, finalizing=True, headroom_calls=headroom_calls
+        )
+        if not fits or (remaining is not None and remaining <= 0):
+            state.budget.release(task.id)
+            state.queue.fail(task, "no budget left for this call", retryable=False)
+            return None, False
+
+        def settle() -> None:
+            tokens = state.task_tokens.pop(task.id, 0)
+            cost = state.task_cost.pop(task.id, 0.0)
+            state.budget.finish(task.id, agent, tokens, cost)
+
+        loop = asyncio.get_running_loop()
+        deadline = None if remaining is None else loop.time() + remaining
+        # A hypothesis withheld while the model was writing makes the result unusable, since
+        # prose cannot be filtered by id afterwards, so it is written again from a fresh
+        # snapshot, up to three times.
+        for attempt in range(3):
+            timeout = None if deadline is None else max(0.0, deadline - loop.time())
+            try:
+                result = await asyncio.wait_for(
+                    self.agents[AgentName.META_REVIEW].run(task, self._context(state, task)),
+                    timeout,
+                )
+            except StalePromptError as exc:
+                self.on_event(f"meta-review: {exc}; writing the {kind} again")
+                if attempt == 2:
+                    settle()
+                    state.queue.fail(task, f"{type(exc).__name__}: {exc}", retryable=False)
+                    return None, True
+                continue
+            except Exception as exc:  # a missing summary must not hide the run's results
+                settle()
+                state.queue.fail(task, f"{type(exc).__name__}: {exc}", retryable=False)
+                self.on_event(f"meta-review: could not write the {kind} ({exc})")
+                return None, False
+            settle()
+            state.queue.complete(task)
+            return result, False
+        return None, True  # pragma: no cover - the loop always returns
+
+    def _local_overview(self, state: _RunState) -> MetaReview:
+        # FR-021: a hypothesis flagged unsafe but not yet withheld must not be listed.
+        unsafe = {
+            r.hypothesis_id
+            for r in self.memory.list(Review, run_id=state.run.id)
+            if r.verdict == ReviewVerdict.UNSAFE
+        }
+        leaders = [h for h in self._ranked_top(state, 10 + len(unsafe)) if h.id not in unsafe][:10]
+        lines = [
+            "The run ended without room in its budget for a model-written overview, so this "
+            "lists the leading hypotheses by Elo rating without a synthesis.",
+            "",
+        ]
+        lines += [
+            f"{i}. {h.title or h.summary[:120]} (Elo {h.elo or 0:.0f}, {h.matches_played} matches)"
+            for i, h in enumerate(leaders, start=1)
+        ]
+        return MetaReview(
+            run_id=state.run.id,
+            iteration=state.run.iteration,
+            kind=OVERVIEW,
+            content="\n".join(lines),
+        )

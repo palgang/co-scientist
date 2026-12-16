@@ -78,13 +78,10 @@ uv run co-scientist status <run-id> --top 10
 It shows the leaderboard, each configured budget limit with what is used and what is left, and the
 task counts per agent, plus how many model calls were made, how many failed, and how they divide
 between the agents. Every completion
-call an agent makes is recorded with its agent, task, model, endpoint host, token counts, duration
-and estimated cost (none when the profile has no pricing, as with a local model), so a run's cost
-can be audited afterwards. A failed call is recorded too, with its error and no cost.
-
-One gap: if you configure an `embedding_model`, the Proximity agent's embedding calls are not yet
-recorded or counted against the budget, so they do not appear in `status`. The default similarity
-backend is TF-IDF and makes no model calls, so this only affects runs with an embedding profile.
+call an agent makes, and every embedding call the Proximity agent makes, is recorded with its
+agent, task, model, endpoint host, token counts, duration and estimated cost (none when the profile
+has no pricing, as with a local model), and counted against the budget, so a run's cost can be
+audited afterwards. A failed call is recorded too, with its error and no cost.
 
 A hypothesis you add is reviewed first, then competes like any other. Your reviews and marks are
 given to the meta-review agent in their own section, so they are never crowded out by the agents'

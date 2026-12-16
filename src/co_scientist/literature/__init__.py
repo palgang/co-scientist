@@ -53,6 +53,15 @@ class SourceCollector:
         self._by_url[ref.url] = record.id
         return record
 
+    def adopt(self, record: SourceRecord) -> SourceRecord:
+        """Make an already stored source citable, keeping its id (e.g. a parent's citations)."""
+        existing = self._by_url.get(record.url)
+        if existing:
+            return self.records[existing]
+        self.records[record.id] = record
+        self._by_url[record.url] = record.id
+        return record
+
     def add_all(self, refs: list[SourceRef]) -> None:
         for ref in refs:
             self.add(ref)
@@ -70,12 +79,13 @@ class SourceCollector:
                 resolved.append(source_id)
         return resolved, dropped
 
-    def render(self) -> str:
-        if not self.records:
+    def render(self, records: list[SourceRecord] | None = None) -> str:
+        """Render the given records, or all of them, for a prompt."""
+        shown = list(self.records.values()) if records is None else records
+        if not shown:
             return "(no sources retrieved)"
         return "\n\n".join(
-            f"[{r.id}] {r.title or r.url}\nURL: {r.url}\n{r.excerpt[:1500]}"
-            for r in self.records.values()
+            f"[{r.id}] {r.title or r.url}\nURL: {r.url}\n{r.excerpt[:1500]}" for r in shown
         )
 
 

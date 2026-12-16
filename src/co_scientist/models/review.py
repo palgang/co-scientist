@@ -46,6 +46,8 @@ class Review(Record):
     critique: str = ""
     source_ids: list[str] = Field(default_factory=list)
     model: str | None = None
+    # The run iteration the review was recorded in; None on records from older runs.
+    iteration: int | None = Field(default=None, ge=0)
 
     @field_validator("scores")
     @classmethod

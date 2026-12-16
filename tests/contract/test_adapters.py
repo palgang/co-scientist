@@ -178,6 +178,7 @@ async def test_embeddings_over_openai_protocol() -> None:
             },
             "t",
         )
-        vectors = await ProviderRegistry(cfg.profiles).get("e").embed(["ab", "abcd"])
-        assert vectors == [embed_text("ab"), embed_text("abcd")]
-        assert vectors[0] != vectors[1]
+        response = await ProviderRegistry(cfg.profiles).get("e").embed(["ab", "abcd"])
+        assert response.vectors == [embed_text("ab"), embed_text("abcd")]
+        assert response.vectors[0] != response.vectors[1]
+        assert response.usage.input_tokens == 1

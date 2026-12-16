@@ -123,6 +123,7 @@ or `completed`.
 | verdict | enum: pass, fail, unsafe | unsafe → hypothesis withheld |
 | critique | str | |
 | source_ids | list[str] | Evidence used |
+| iteration | int \| None | Run iteration it was recorded in; scopes per-iteration feedback and deep verification |
 
 An unsafe verdict is the authority, not the hypothesis status it causes. The status is set by a
 `RunControl` the supervisor applies between loop passes, so for a moment a hypothesis with an
@@ -161,10 +162,14 @@ status and need no control.
 | winner_id | str \| None | None = void match |
 | elo_before | (float, float) | |
 | elo_after | (float, float) | Equal to before when void |
+| iteration | int \| None | Run iteration the match was played in |
 
 ## Cluster
 
 `id`, `run_id`, `member_ids` (list[str]), `label` (str), `duplicate_pairs` (list[tuple[str, str]]).
+Each Proximity pass re-clusters the whole ranked pool and points every member's `cluster_id` at its
+new cluster. The current clustering is the set of clusters referenced by ranked hypotheses; older
+clusters are superseded and are ignored for duplicate flags, feedback, overviews and exports.
 
 Three similarity backends feed the same single-link clustering: embeddings, model-judged pairwise
 scoring, and TF-IDF. The capability check resolves which one a run uses and records it on the

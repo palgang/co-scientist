@@ -92,8 +92,8 @@ class AgentContext:
         except Exception as exc:  # grounding is best effort (spec edge case)
             self.notes.append(f"literature search failed: {exc}")
             hits = []
-        self.collector.add_all(hits)
-        return [], {}, "Sources retrieved for you (cite by id):\n" + self.collector.render()
+        records = [self.collector.add(hit) for hit in hits]
+        return [], {}, "Sources retrieved for you (cite by id):\n" + self.collector.render(records)
 
 
 class AgentResult(BaseModel):

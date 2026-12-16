@@ -46,7 +46,8 @@ T = TypeVar("T", bound=BaseModel)
 MIN_CONTEXT_WINDOW = 8_192
 DEBATE_MIN_CONTEXT = 32_000
 
-LITERATURE_AGENTS = {AgentName.GENERATION, AgentName.REFLECTION}
+# Evolution's grounding strategy searches the literature too (FR-010).
+LITERATURE_AGENTS = {AgentName.GENERATION, AgentName.REFLECTION, AgentName.EVOLUTION}
 
 
 class LiteratureMode(StrEnum):
@@ -413,3 +414,46 @@ class AgentLLM:
                 f"{self.agent.value}: model declined"
                 + (f" ({response.stop_detail})" if response.stop_detail else "")
             )
+
+
+class EmbeddingClient:
+    """Metered embedding access: every call is recorded and counted against the run budget."""
+
+    def __init__(
+        self,
+        agent: AgentName,
+        profile: ModelProfile,
+        provider: ModelProvider,
+        recorder: CallRecorder,
+        run_id: str | None = None,
+        task_id: str | None = None,
+    ) -> None:
+        self.agent = agent
+        self.profile = profile
+        self.provider = provider
+        self.recorder = recorder
+        self.run_id = run_id
+        self.task_id = task_id
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        started = time.monotonic()
+        response = await self.provider.embed(texts)
+        duration_ms = int((time.monotonic() - started) * 1000)
+        tokens = response.usage.input_tokens
+        pricing = self.profile.pricing
+        self.recorder(
+            ModelCallRecord(
+                run_id=self.run_id,
+                task_id=self.task_id,
+                agent=self.agent,
+                model_profile=self.profile.name,
+                provider=self.profile.provider.value,
+                model=response.model or self.profile.model,
+                endpoint_host=self.provider.endpoint_host,
+                input_tokens=tokens,
+                duration_ms=duration_ms,
+                stop_reason="embedding",
+                estimated_cost_usd=pricing.cost(tokens, 0) if pricing else None,
+            )
+        )
+        return response.vectors
