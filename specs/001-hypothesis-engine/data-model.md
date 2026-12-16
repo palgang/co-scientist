@@ -27,6 +27,10 @@ ULIDs (sortable by creation time). Every record has `created_at`; mutable record
 | elo_k | int | Default 32 |
 | debate_top_k | int | Default 10 |
 | convergence_window | int | Default 30 matches |
+| hypotheses_per_iteration | int | Default 10, min 1 |
+| min_matches_per_hypothesis | int | Default 3, min 1 |
+| evolved_per_iteration | int | Default 3; evolved hypotheses added per iteration (0 disables evolution) |
+| deep_verification_top_k | int | Default 3; top-ranked hypotheses that get a deep-verification review each iteration |
 | default_model | str | Model profile name used by agents without an assignment |
 | agent_models | dict[AgentName, AgentModelAssignment] | Per-agent override; see below |
 | embedding_model | str \| None | Embedding profile for Proximity; None = TF-IDF |
@@ -95,7 +99,7 @@ or `completed`.
 | experiment | str | Proposed validation experiment |
 | citations | list[str] | SourceRecord ids only (FR-020) |
 | author | enum: agent, scientist | |
-| status | enum | new → reviewed → ranked; new/reviewed → rejected; any → withheld |
+| status | enum | new → reviewed → ranked; new/reviewed/ranked → rejected (deep verification can reject a ranked hypothesis); any → withheld |
 | elo | float \| None | Set when first ranked |
 | matches_played | int | |
 | cluster_id | str \| None | |

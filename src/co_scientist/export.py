@@ -1,0 +1,201 @@
+"""Run export as Markdown or JSON (FR-014, FR-015).
+
+Every hypothesis in an export is labelled as unverified, and every citation is either a retrieved
+source with its URL or is marked as unverified (Constitution II).
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+
+from co_scientist.memory.store import ContextMemory
+from co_scientist.models.goal import ResearchGoal
+from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
+from co_scientist.models.review import Review
+from co_scientist.models.run import Run
+from co_scientist.models.telemetry import SourceRecord
+from co_scientist.models.tournament import Cluster, MetaReview, TournamentMatch
+
+UNVERIFIED_NOTE = (
+    "All hypotheses below are machine-generated and unverified. They have not been validated "
+    "experimentally and must be checked by a qualified scientist before use."
+)
+
+OVERVIEW = "overview"
+
+
+@dataclass
+class RunExport:
+    run: Run
+    goal: ResearchGoal
+    ranked: list[Hypothesis]
+    other: list[Hypothesis]
+    reviews: dict[str, list[Review]]
+    matches: list[TournamentMatch]
+    sources: dict[str, SourceRecord]
+    clusters: list[Cluster]
+    overview: MetaReview | None
+    feedback: list[MetaReview]
+
+
+def collect(memory: ContextMemory, run_id: str) -> RunExport:
+    run = memory.get(Run, run_id)
+    goal = memory.get(ResearchGoal, run.goal_id)
+    hyps = memory.list(Hypothesis, run_id=run_id)
+    # FR-021: withheld hypotheses are kept out of exports entirely, and so is any
+    # review or match transcript that refers to one.
+    withheld = {h.id for h in hyps if h.status == HypothesisStatus.WITHHELD}
+    visible = [h for h in hyps if h.id not in withheld]
+    ranked = sorted(
+        (h for h in visible if h.status == HypothesisStatus.RANKED),
+        key=lambda h: (-(h.elo or 0.0), h.id),
+    )
+    other = [h for h in visible if h.status != HypothesisStatus.RANKED]
+    reviews: dict[str, list[Review]] = {}
+    for review in memory.list(Review, run_id=run_id):
+        if review.hypothesis_id in withheld:
+            continue
+        reviews.setdefault(review.hypothesis_id, []).append(review)
+    sources = {s.id: s for s in memory.list(SourceRecord, run_id=run_id)}
+    metas = memory.list(MetaReview, run_id=run_id)
+    overviews = [m for m in metas if m.kind == OVERVIEW]
+    return RunExport(
+        run=run,
+        goal=goal,
+        ranked=ranked,
+        other=other,
+        reviews=reviews,
+        matches=[
+            m
+            for m in memory.list(TournamentMatch, run_id=run_id)
+            if m.a_id not in withheld and m.b_id not in withheld
+        ],
+        sources=sources,
+        clusters=[
+            c
+            for c in memory.list(Cluster, run_id=run_id)
+            if not any(m in withheld for m in c.member_ids)
+        ],
+        overview=overviews[-1] if overviews else None,
+        feedback=[m for m in metas if m.kind != OVERVIEW],
+    )
+
+
+def to_json(data: RunExport) -> str:
+    def dump(records: list[Any]) -> list[Any]:
+        return [r.model_dump(mode="json") for r in records]
+
+    payload = {
+        "notice": UNVERIFIED_NOTE,
+        "run": data.run.model_dump(mode="json"),
+        # seed_hypotheses can hold a scientist's raw seed text, including one later
+        # withheld; visible hypotheses are exported separately, so drop it (FR-021).
+        "goal": {
+            k: v for k, v in data.goal.model_dump(mode="json").items() if k != "seed_hypotheses"
+        },
+        "overview": data.overview.model_dump(mode="json") if data.overview else None,
+        "hypotheses": [
+            {
+                "rank": index + 1,
+                "verified": False,
+                **h.model_dump(mode="json"),
+                "reviews": dump(data.reviews.get(h.id, [])),
+            }
+            for index, h in enumerate(data.ranked)
+        ],
+        "not_ranked": [{"verified": False, **h.model_dump(mode="json")} for h in data.other],
+        "clusters": dump(data.clusters),
+        "matches": dump(data.matches),
+        "sources": dump(list(data.sources.values())),
+        "feedback": dump(data.feedback),
+    }
+    return json.dumps(payload, indent=2, default=str) + "\n"
+
+
+def _citation(data: RunExport, ref: str) -> str:
+    source = data.sources.get(ref)
+    if source is None:
+        return f"{ref} (unverified: not retrieved during the run)"
+    title = source.title or source.url or source.id
+    return f"[{title}]({source.url})" if source.url else title
+
+
+def to_markdown(data: RunExport) -> str:
+    run, goal = data.run, data.goal
+    titles = {h.id: h.title or h.summary[:80] for h in data.ranked + data.other}
+    lines = [
+        f"# Co-Scientist results: {goal.text.splitlines()[0][:120]}",
+        "",
+        f"> **Unverified hypotheses.** {UNVERIFIED_NOTE}",
+        "",
+        f"- Run: `{run.id}` ({run.status.value}"
+        + (f", {run.stop_reason.value}" if run.stop_reason else "")
+        + ")",
+        f"- Iterations completed: {run.iteration}",
+        f"- Ranked hypotheses: {len(data.ranked)}; tournament matches: {len(data.matches)}",
+        f"- Tokens: {run.usage.tokens}; estimated cost: ${run.usage.cost_usd:.2f}"
+        + (
+            f" ({run.usage.cost_unknown_calls} call(s) without pricing)"
+            if run.usage.cost_unknown_calls
+            else ""
+        ),
+        "",
+        "## Research goal",
+        "",
+        goal.text,
+        "",
+    ]
+    if data.overview is not None:
+        lines += ["## Research overview", "", data.overview.content, ""]
+        for direction in data.overview.directions:
+            lines += [f"### {direction.title}", "", direction.summary, ""]
+            for hid in direction.hypothesis_ids:
+                lines.append(f"- {titles.get(hid, hid)} (`{hid}`)")
+            if direction.next_experiments:
+                lines += ["", "Suggested next experiments:", ""]
+                lines += [f"- {e}" for e in direction.next_experiments]
+            lines.append("")
+    lines += ["## Ranked hypotheses", ""]
+    for index, h in enumerate(data.ranked, start=1):
+        elo = f"{h.elo:.0f}" if h.elo is not None else "-"
+        lines += [
+            f"### {index}. {h.title or h.summary[:80]}",
+            "",
+            f"`{h.id}` · Elo {elo} · {h.matches_played} match(es) · "
+            f"{h.provenance.method} · unverified",
+            "",
+            h.summary,
+            "",
+        ]
+        if h.rationale:
+            lines += ["**Rationale.** " + h.rationale, ""]
+        if h.experiment:
+            lines += ["**Proposed experiment.** " + h.experiment, ""]
+        if h.provenance.parent_ids:
+            parents = ", ".join(f"`{p}`" for p in h.provenance.parent_ids)
+            lines += [f"Evolved from {parents}.", ""]
+        if h.citations:
+            lines += ["Sources:", ""]
+            lines += [f"- {_citation(data, ref)}" for ref in h.citations]
+            lines.append("")
+        reviews = data.reviews.get(h.id, [])
+        if reviews:
+            lines += ["Reviews:", ""]
+            lines += [
+                f"- {r.kind.value} ({r.verdict.value}): {r.critique.strip()[:400]}" for r in reviews
+            ]
+            lines.append("")
+        lines.append(
+            f"_Model: {h.provenance.model_profile} ({h.provenance.provider}: "
+            f"{h.provenance.model}); prompt {h.provenance.prompt_version}._"
+        )
+        lines.append("")
+    if data.other:
+        lines += ["## Not ranked", ""]
+        for h in data.other:
+            reason = f": {h.status_reason}" if h.status_reason else ""
+            lines.append(f"- `{h.id}` {h.title or h.summary[:80]} ({h.status.value}{reason})")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"

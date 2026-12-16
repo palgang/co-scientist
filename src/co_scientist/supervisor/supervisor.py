@@ -11,7 +11,10 @@ from dataclasses import dataclass, field
 from pydantic import BaseModel, Field
 
 from co_scientist.agents.base import Agent, AgentContext, AgentResult, load_prompt
+from co_scientist.agents.evolution import MULTI_PARENT, EvolutionAgent, Strategy
 from co_scientist.agents.generation import GenerationAgent
+from co_scientist.agents.meta_review import FEEDBACK, OVERVIEW, MetaReviewAgent
+from co_scientist.agents.proximity import ProximityAgent
 from co_scientist.agents.ranking import RankingAgent
 from co_scientist.agents.reflection import ReflectionAgent
 from co_scientist.config import AppConfig
@@ -25,8 +28,8 @@ from co_scientist.models.hypothesis import (
     HypothesisStatus,
     Provenance,
 )
-from co_scientist.models.model_config import ModelSettings
-from co_scientist.models.review import ReviewKind, ReviewVerdict
+from co_scientist.models.model_config import ModelKind, ModelSettings
+from co_scientist.models.review import Review, ReviewKind, ReviewVerdict
 from co_scientist.models.run import (
     Budget,
     LiteratureSourceKind,
@@ -36,7 +39,7 @@ from co_scientist.models.run import (
     StopReason,
 )
 from co_scientist.models.telemetry import AgentTask, ModelCallRecord, TaskStatus
-from co_scientist.models.tournament import MatchFormat, TournamentMatch
+from co_scientist.models.tournament import Cluster, MatchFormat, MetaReview, TournamentMatch
 from co_scientist.providers.base import LiteratureSource, ProviderError, RefusalError
 from co_scientist.providers.registry import (
     AgentLLM,
@@ -46,12 +49,21 @@ from co_scientist.providers.registry import (
 )
 from co_scientist.ranking import elo
 from co_scientist.ranking.pairing import Contender, converged, select_pairs, top_ids
+from co_scientist.similarity import EmbeddingSimilarity, SimilarityBackend, TfidfSimilarity
 from co_scientist.supervisor.budget import BudgetTracker
 from co_scientist.supervisor.safety import screen_goal
 from co_scientist.supervisor.task_queue import TaskQueue
 
 GENERATION_BATCH = 3
 GENERATION_METHODS = ("literature_exploration", "debate")
+EVOLUTION_CYCLE = (
+    Strategy.GROUNDING,
+    Strategy.COMBINATION,
+    Strategy.COHERENCE,
+    Strategy.OUT_OF_BOX,
+    Strategy.SIMPLIFICATION,
+    Strategy.INSPIRATION,
+)
 
 EventHook = Callable[[str], None]
 
@@ -98,6 +110,11 @@ class _RunState:
     task_cost: dict[str, float] = field(default_factory=dict)
     sources: dict[LiteratureSourceKind, LiteratureSource | None] = field(default_factory=dict)
     generation_turn: int = 0
+    evolution_turn: int = 0
+    clustered: set[str] = field(default_factory=set)
+    deep_verified: set[str] = field(default_factory=set)
+    feedback: str = ""
+    feedback_queued: set[int] = field(default_factory=set)
 
 
 class Supervisor:
@@ -118,6 +135,9 @@ class Supervisor:
             AgentName.GENERATION: GenerationAgent(),
             AgentName.REFLECTION: ReflectionAgent(),
             AgentName.RANKING: RankingAgent(),
+            AgentName.PROXIMITY: ProximityAgent(),
+            AgentName.EVOLUTION: EvolutionAgent(),
+            AgentName.META_REVIEW: MetaReviewAgent(),
         }
 
     # model access -----------------------------------------------------------
@@ -157,6 +177,12 @@ class Supervisor:
             run_id=run_id,
             task_id=task_id,
         )
+
+    def _similarity(self, config: RunConfiguration) -> SimilarityBackend:
+        name = config.embedding_model
+        if name is not None and config.profiles[name].kind == ModelKind.EMBEDDING:
+            return EmbeddingSimilarity(self.registry.get(name))
+        return TfidfSimilarity()
 
     # goal and planning ------------------------------------------------------
     async def screen(self, goal: ResearchGoal, app: AppConfig) -> ResearchGoal:
@@ -211,6 +237,7 @@ class Supervisor:
             queue=queue,
             budget=BudgetTracker(run.config.budget, run.usage),
         )
+        self._restore(state)
         state.budget.start_clock()
         self._seed(state)
         in_flight: dict[asyncio.Task[AgentResult], AgentTask] = {}
@@ -218,7 +245,7 @@ class Supervisor:
             while True:
                 limit = state.budget.exhausted(run.iteration)
                 if limit is not None and limit != "iterations":
-                    self._finish(
+                    await self._finish(
                         state, RunStatus.STOPPED, StopReason.BUDGET, f"{limit} budget used"
                     )
                     break
@@ -226,7 +253,7 @@ class Supervisor:
                 started = self._start_tasks(state, in_flight)
                 if not in_flight:
                     if queue.peek() is not None and not started:
-                        self._finish(
+                        await self._finish(
                             state,
                             RunStatus.STOPPED,
                             StopReason.BUDGET,
@@ -234,8 +261,7 @@ class Supervisor:
                         )
                         break
                     if queue.peek() is None:
-                        outcome = self._round_complete(state)
-                        if outcome is not None:
+                        if await self._round_complete(state):
                             break
                         continue
                 done, _ = await asyncio.wait(
@@ -258,6 +284,26 @@ class Supervisor:
             self.memory.put(run)
         return run
 
+    def _restore(self, state: _RunState) -> None:
+        """Rebuild in-memory progress markers from persisted records (resume)."""
+        feedback = [
+            m for m in self.memory.list(MetaReview, run_id=state.run.id) if m.kind == FEEDBACK
+        ]
+        if feedback:
+            state.feedback = feedback[-1].content
+        for task in state.queue.tasks():
+            if task.agent == AgentName.META_REVIEW and task.payload.get("kind") == FEEDBACK:
+                state.feedback_queued.add(int(task.payload.get("iteration", 0)))
+            if task.agent == AgentName.PROXIMITY:
+                state.clustered.update(str(i) for i in task.payload.get("hypothesis_ids", []))
+        for cluster in self.memory.list(Cluster, run_id=state.run.id):
+            state.clustered.update(cluster.member_ids)
+        state.deep_verified = {
+            r.hypothesis_id
+            for r in self.memory.list(Review, run_id=state.run.id)
+            if r.kind == ReviewKind.DEEP_VERIFICATION
+        }
+
     def _seed(self, state: _RunState) -> None:
         run, goal = state.run, state.goal
         if self.memory.list(Hypothesis, run_id=run.id) or state.queue.tasks():
@@ -278,30 +324,25 @@ class Supervisor:
         self.on_event(f"run {run.id} started")
 
     # scheduling -------------------------------------------------------------
-    def _agent_hypotheses(self, state: _RunState) -> list[Hypothesis]:
+    def _by_method(self, state: _RunState, prefix: str) -> list[Hypothesis]:
         return [
             h
             for h in self.memory.list(Hypothesis, run_id=state.run.id)
-            if h.author == HypothesisAuthor.AGENT
+            if h.provenance.method.startswith(prefix)
         ]
 
-    def _generation_target(self, state: _RunState) -> int:
-        return state.run.config.hypotheses_per_iteration * (state.run.iteration + 1)
-
-    def _generation_pending(self, state: _RunState) -> int:
-        """Hypotheses still expected from generation tasks that are queued or running."""
+    def _pending(self, state: _RunState, agent: AgentName, per_task: int) -> int:
         return sum(
-            int(t.payload.get("count", GENERATION_BATCH))
+            int(t.payload.get("count", per_task))
             for t in state.queue.tasks()
-            if t.agent == AgentName.GENERATION
-            and t.status in (TaskStatus.QUEUED, TaskStatus.RUNNING)
+            if t.agent == agent and t.status in (TaskStatus.QUEUED, TaskStatus.RUNNING)
         )
 
-    def _generation_failed(self, state: _RunState) -> int:
+    def _failed(self, state: _RunState, agent: AgentName, per_task: int) -> int:
         return sum(
-            int(t.payload.get("count", GENERATION_BATCH))
+            int(t.payload.get("count", per_task))
             for t in state.queue.tasks(TaskStatus.FAILED)
-            if t.agent == AgentName.GENERATION
+            if t.agent == agent
         )
 
     def _pool(self, state: _RunState) -> list[Hypothesis]:
@@ -311,30 +352,120 @@ class Supervisor:
             if h.status == HypothesisStatus.RANKED and h.elo is not None
         ]
 
+    def _ranked_top(self, state: _RunState, limit: int) -> list[Hypothesis]:
+        pool = sorted(self._pool(state), key=lambda h: (-(h.elo or 0.0), h.id))
+        return pool[:limit]
+
     def _schedule(
         self, state: _RunState, in_flight: dict[asyncio.Task[AgentResult], AgentTask]
     ) -> None:
-        """Add work when the queue is empty: generation first, then tournament matches."""
+        """Add work when the queue is empty, in priority order: generate, cluster, evolve, rank."""
         if state.queue.peek() is not None:
             return
         config = state.run.config
         capacity = max(1, config.concurrency - len(in_flight))
-        produced = len(self._agent_hypotheses(state)) + self._generation_failed(state)
-        remaining = self._generation_target(state) - produced - self._generation_pending(state)
-        if remaining > 0:
-            batches = min(capacity, math.ceil(remaining / GENERATION_BATCH))
-            for _ in range(batches):
-                count = min(GENERATION_BATCH, remaining)
-                if count <= 0:
-                    break
-                method = GENERATION_METHODS[state.generation_turn % len(GENERATION_METHODS)]
-                state.generation_turn += 1
-                state.queue.enqueue(
-                    AgentName.GENERATION,
-                    {"method": method, "count": count, "iteration": state.run.iteration},
-                )
-                remaining -= count
+        if self._schedule_generation(state, capacity):
             return
+        if self._schedule_proximity(state):
+            return
+        if self._schedule_evolution(state, capacity):
+            return
+        self._schedule_matches(state, capacity, in_flight)
+
+    def _schedule_generation(self, state: _RunState, capacity: int) -> bool:
+        target = state.run.config.hypotheses_per_iteration * (state.run.iteration + 1)
+        produced = len(
+            [
+                h
+                for h in self.memory.list(Hypothesis, run_id=state.run.id)
+                if h.author == HypothesisAuthor.AGENT
+                and not h.provenance.method.startswith("evolve:")
+            ]
+        ) + self._failed(state, AgentName.GENERATION, GENERATION_BATCH)
+        remaining = target - produced - self._pending(state, AgentName.GENERATION, GENERATION_BATCH)
+        if remaining <= 0:
+            return False
+        for _ in range(min(capacity, math.ceil(remaining / GENERATION_BATCH))):
+            count = min(GENERATION_BATCH, remaining)
+            if count <= 0:
+                break
+            method = GENERATION_METHODS[state.generation_turn % len(GENERATION_METHODS)]
+            state.generation_turn += 1
+            state.queue.enqueue(
+                AgentName.GENERATION,
+                {"method": method, "count": count, "iteration": state.run.iteration},
+            )
+            remaining -= count
+        return True
+
+    def _schedule_proximity(self, state: _RunState) -> bool:
+        """Cluster whenever the ranked pool has grown since the last clustering (FR-009)."""
+        pool = self._pool(state)
+        if len(pool) < 2:
+            return False
+        ids = {h.id for h in pool}
+        if ids <= state.clustered:
+            return False
+        if self._pending(state, AgentName.PROXIMITY, 1):
+            return False
+        # Marked at queue time: a failed clustering is not retried for the same pool.
+        state.clustered.update(ids)
+        state.queue.enqueue(AgentName.PROXIMITY, {"hypothesis_ids": sorted(ids)}, priority=1)
+        return True
+
+    def _schedule_evolution(self, state: _RunState, capacity: int) -> bool:
+        """Evolve top-ranked hypotheses once each iteration past the first generation round."""
+        config = state.run.config
+        pool = self._pool(state)
+        if len(pool) < 2 or config.evolved_per_iteration <= 0:
+            return False
+        target = config.evolved_per_iteration * (state.run.iteration + 1)
+        produced = (
+            len(self._by_method(state, "evolve:"))
+            + self._failed(state, AgentName.EVOLUTION, 1)
+            + self._pending(state, AgentName.EVOLUTION, 1)
+        )
+        remaining = target - produced
+        if remaining <= 0:
+            return False
+        top = self._ranked_top(state, max(config.debate_top_k, 2))
+        clusters = {h.id: h.cluster_id for h in top}
+        for _ in range(min(capacity, remaining)):
+            strategy = EVOLUTION_CYCLE[state.evolution_turn % len(EVOLUTION_CYCLE)]
+            state.evolution_turn += 1
+            if strategy in MULTI_PARENT:
+                parents = self._pick_parents(top, clusters, strategy)
+                if len(parents) < 2:
+                    continue
+            else:
+                parents = [top[state.evolution_turn % len(top)]]
+            state.queue.enqueue(
+                AgentName.EVOLUTION,
+                {"strategy": strategy.value, "parent_ids": [p.id for p in parents]},
+                priority=1,
+            )
+        return True
+
+    def _pick_parents(
+        self, top: list[Hypothesis], clusters: dict[str, str | None], strategy: Strategy
+    ) -> list[Hypothesis]:
+        """Combination prefers parents from different clusters; inspiration takes the best two."""
+        if not top:
+            return []
+        first = top[0]
+        if strategy == Strategy.COMBINATION:
+            for other in top[1:]:
+                if clusters.get(other.id) != clusters.get(first.id):
+                    return [first, other]
+        return top[:2]
+
+    def _schedule_matches(
+        self,
+        state: _RunState,
+        capacity: int,
+        in_flight: dict[asyncio.Task[AgentResult], AgentTask],
+    ) -> None:
+        config = state.run.config
         pool = self._pool(state)
         if len(pool) < 2 or self._matches_satisfied(state, pool):
             return
@@ -345,10 +476,16 @@ class Supervisor:
             for k in ("a_id", "b_id")
         }
         played = [(m.a_id, m.b_id) for m in self.memory.list(TournamentMatch, run_id=state.run.id)]
+        duplicates = [
+            pair
+            for c in self.memory.list(Cluster, run_id=state.run.id)
+            for pair in c.duplicate_pairs
+        ]
         pairs = select_pairs(
             [Contender(h.id, h.elo or 0.0, h.matches_played, h.cluster_id) for h in pool],
             n=capacity,
             top_k=config.debate_top_k,
+            duplicates=duplicates,
             played=played,
             busy=busy,
             rng=self.rng,
@@ -361,7 +498,17 @@ class Supervisor:
 
     def _matches_satisfied(self, state: _RunState, pool: list[Hypothesis]) -> bool:
         need = state.run.config.min_matches_per_hypothesis
-        return all(h.matches_played >= need for h in pool)
+        ids = {h.id for h in pool}
+        blocked: dict[str, set[str]] = {h.id: {h.id} for h in pool}
+        for cluster in self.memory.list(Cluster, run_id=state.run.id):
+            for a, b in cluster.duplicate_pairs:
+                if a in blocked and b in ids:
+                    blocked[a].add(b)
+                if b in blocked and a in ids:
+                    blocked[b].add(a)
+        # A hypothesis whose only possible opponents are itself and flagged duplicates can
+        # never be matched, so it cannot hold up the quota.
+        return all(h.matches_played >= need or blocked[h.id] >= ids for h in pool)
 
     def _start_tasks(
         self, state: _RunState, in_flight: dict[asyncio.Task[AgentResult], AgentTask]
@@ -385,10 +532,9 @@ class Supervisor:
             state.sources[kind] = self.literature_factory(kind, state.run.config.literature_source)
         return state.sources[kind]
 
-    async def _run_agent(self, state: _RunState, task: AgentTask) -> AgentResult:
-        agent = self.agents[task.agent]
+    def _context(self, state: _RunState, task: AgentTask) -> AgentContext:
         plan = state.plans[task.agent]
-        ctx = AgentContext(
+        return AgentContext(
             run=state.run,
             goal=state.goal,
             memory=self.memory,
@@ -396,9 +542,13 @@ class Supervisor:
             plan=plan,
             literature=self._literature(state, plan),
             collector=SourceCollector(state.run.id),
+            similarity=self._similarity(state.run.config),
+            feedback=state.feedback,
             max_literature_results=state.run.config.literature_source.max_results,
         )
-        return await agent.run(task, ctx)
+
+    async def _run_agent(self, state: _RunState, task: AgentTask) -> AgentResult:
+        return await self.agents[task.agent].run(task, self._context(state, task))
 
     # results ----------------------------------------------------------------
     def _handle(self, state: _RunState, task: AgentTask, fut: asyncio.Task[AgentResult]) -> None:
@@ -414,7 +564,7 @@ class Supervisor:
             self.memory.put(source)
         for note in result.notes:
             self.on_event(f"{task.agent.value}: {note}")
-        if task.agent == AgentName.GENERATION:
+        if task.agent in (AgentName.GENERATION, AgentName.EVOLUTION):
             for h in result.hypotheses:
                 self.memory.put(h)
                 state.queue.enqueue(
@@ -422,14 +572,24 @@ class Supervisor:
                     {"hypothesis_id": h.id, "kind": ReviewKind.INITIAL.value},
                     priority=2,
                 )
-            self.on_event(f"generation: {len(result.hypotheses)} new hypothesis(es)")
+            if result.hypotheses:
+                self.on_event(f"{task.agent.value}: {len(result.hypotheses)} new hypothesis(es)")
         elif task.agent == AgentName.REFLECTION:
             for review in result.reviews:
                 self.memory.put(review)
+                if review.kind == ReviewKind.DEEP_VERIFICATION:
+                    state.deep_verified.add(review.hypothesis_id)
                 self._apply_review(state, review.hypothesis_id, review.kind, review.verdict)
         elif task.agent == AgentName.RANKING:
             for match in result.matches:
                 self._apply_match(state, match)
+        elif task.agent == AgentName.PROXIMITY:
+            self._apply_clusters(state, result.clusters)
+        elif task.agent == AgentName.META_REVIEW:
+            for meta in result.meta_reviews:
+                self.memory.put(meta)
+                if meta.kind == FEEDBACK:
+                    state.feedback = meta.content
         state.queue.complete(task)
 
     def _handle_failure(self, state: _RunState, task: AgentTask, exc: BaseException) -> None:
@@ -460,17 +620,28 @@ class Supervisor:
                 {"hypothesis_id": h.id, "kind": ReviewKind.FULL.value},
                 priority=1,
             )
-        else:
+        elif h.status != HypothesisStatus.RANKED:
             h.transition(HypothesisStatus.REVIEWED)
             h.transition(HypothesisStatus.RANKED)
             h.elo = float(state.run.config.elo_initial)
             self.on_event(f"reflection: '{h.title or h.summary[:60]}' entered the tournament")
         self.memory.put(h)
 
+    def _apply_clusters(self, state: _RunState, clusters: list[Cluster]) -> None:
+        for cluster in clusters:
+            self.memory.put(cluster)
+            for member_id in cluster.member_ids:
+                h = self.memory.find(Hypothesis, member_id)
+                if h is not None and h.cluster_id != cluster.id:
+                    h.cluster_id = cluster.id
+                    self.memory.put(h)
+            state.clustered.update(cluster.member_ids)
+
     def _apply_match(self, state: _RunState, match: TournamentMatch) -> None:
         a = self.memory.get(Hypothesis, match.a_id)
         b = self.memory.get(Hypothesis, match.b_id)
-        if HypothesisStatus.WITHHELD in (a.status, b.status):
+        inactive = {HypothesisStatus.WITHHELD, HypothesisStatus.REJECTED}
+        if a.status in inactive or b.status in inactive:
             return
         initial = float(state.run.config.elo_initial)
         before = (a.elo or initial, b.elo or initial)
@@ -498,8 +669,9 @@ class Supervisor:
         outcome = "void" if winner is None else f"winner {match.winner_id}"
         self.on_event(f"ranking: {label} {a.id} vs {b.id}: {outcome}")
 
-    def _round_complete(self, state: _RunState) -> RunStatus | None:
-        """Called when nothing is queued or running. Ends the iteration or the run."""
+    # iteration boundaries ---------------------------------------------------
+    async def _round_complete(self, state: _RunState) -> bool:
+        """Called when nothing is queued or running. True when the run has ended."""
         run = state.run
         pool = self._pool(state)
         if not pool:
@@ -507,26 +679,97 @@ class Supervisor:
             message = (
                 "no hypothesis passed review" if produced else "no hypotheses could be generated"
             )
-            return self._finish(state, RunStatus.STOPPED, StopReason.ERROR, message)
+            await self._finish(state, RunStatus.STOPPED, StopReason.ERROR, message)
+            return True
+        if self._queue_deep_verification(state, pool):
+            return False
+        if self._queue_feedback(state):
+            return False
         run.iteration += 1
         self.memory.put(run)
         self.on_event(f"iteration {run.iteration} complete: {len(pool)} ranked hypothesis(es)")
         budget = run.config.budget
         if budget.max_iterations is not None and run.iteration >= budget.max_iterations:
-            return self._finish(
+            await self._finish(
                 state, RunStatus.COMPLETED, StopReason.MAX_ITERATIONS, "iteration limit reached"
             )
+            return True
         if converged(state.top_history, run.config.convergence_window):
-            return self._finish(
+            await self._finish(
                 state, RunStatus.COMPLETED, StopReason.CONVERGED, "leaderboard is stable"
             )
-        return None
+            return True
+        return False
 
-    def _finish(
+    def _queue_deep_verification(self, state: _RunState, pool: list[Hypothesis]) -> bool:
+        """Deep-verify the leaders once each, before the iteration closes (FR-006)."""
+        limit = state.run.config.deep_verification_top_k
+        if limit <= 0:
+            return False
+        queued = False
+        for h in self._ranked_top(state, limit):
+            if h.id in state.deep_verified:
+                continue
+            state.deep_verified.add(h.id)
+            state.queue.enqueue(
+                AgentName.REFLECTION,
+                {"hypothesis_id": h.id, "kind": ReviewKind.DEEP_VERIFICATION.value},
+                priority=1,
+            )
+            queued = True
+        return queued
+
+    def _queue_feedback(self, state: _RunState) -> bool:
+        """One meta-review per iteration, feeding the next round (FR-011)."""
+        existing = {
+            m.iteration
+            for m in self.memory.list(MetaReview, run_id=state.run.id)
+            if m.kind == FEEDBACK
+        }
+        if state.run.iteration in existing | state.feedback_queued:
+            return False
+        state.feedback_queued.add(state.run.iteration)
+        state.queue.enqueue(
+            AgentName.META_REVIEW,
+            {"kind": FEEDBACK, "iteration": state.run.iteration},
+            priority=3,
+        )
+        return True
+
+    async def _finish(
         self, state: _RunState, status: RunStatus, reason: StopReason, message: str
-    ) -> RunStatus:
+    ) -> None:
+        await self._write_overview(state)
         state.run.transition(status, message)
         state.run.stop_reason = reason
         self.memory.put(state.run)
         self.on_event(f"run {status.value}: {message}")
-        return status
+
+    async def _write_overview(self, state: _RunState) -> None:
+        """The research overview is produced from whatever exists, even on a spent budget
+        (FR-012, FR-014)."""
+        if not self._pool(state):
+            return
+        if any(
+            m.kind == OVERVIEW and m.iteration == state.run.iteration
+            for m in self.memory.list(MetaReview, run_id=state.run.id)
+        ):
+            return
+        task = AgentTask(
+            run_id=state.run.id,
+            agent=AgentName.META_REVIEW,
+            payload={"kind": OVERVIEW, "iteration": state.run.iteration},
+        )
+        self.memory.put(task)
+        state.queue.claim(task)
+        try:
+            result = await self.agents[AgentName.META_REVIEW].run(task, self._context(state, task))
+        except Exception as exc:  # a missing overview must not hide the run's results
+            state.queue.fail(task, f"{type(exc).__name__}: {exc}", retryable=False)
+            self.on_event(f"meta-review: could not write the research overview ({exc})")
+            return
+        for meta in result.meta_reviews:
+            self.memory.put(meta)
+        for note in result.notes:
+            self.on_event(f"meta_review: {note}")
+        state.queue.complete(task)

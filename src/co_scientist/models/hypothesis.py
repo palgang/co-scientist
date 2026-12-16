@@ -52,7 +52,7 @@ _TRANSITIONS: dict[HypothesisStatus, set[HypothesisStatus]] = {
         HypothesisStatus.REJECTED,
         HypothesisStatus.WITHHELD,
     },
-    HypothesisStatus.RANKED: {HypothesisStatus.WITHHELD},
+    HypothesisStatus.RANKED: {HypothesisStatus.REJECTED, HypothesisStatus.WITHHELD},
     HypothesisStatus.REJECTED: {HypothesisStatus.WITHHELD},
     HypothesisStatus.WITHHELD: set(),
 }

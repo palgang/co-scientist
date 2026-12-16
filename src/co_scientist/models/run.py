@@ -108,6 +108,8 @@ class RunConfiguration(BaseModel):
     convergence_window: int = Field(default=30, ge=1)
     hypotheses_per_iteration: int = Field(default=10, ge=1)
     min_matches_per_hypothesis: int = Field(default=3, ge=1)
+    evolved_per_iteration: int = Field(default=3, ge=0)
+    deep_verification_top_k: int = Field(default=3, ge=0)
     default_model: str
     agent_models: dict[AgentName, AgentModelAssignment] = Field(default_factory=dict)
     embedding_model: str | None = None
