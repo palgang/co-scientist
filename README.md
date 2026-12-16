@@ -47,7 +47,7 @@ running supervisor picks up each change within about a second.
 uv run co-scientist hypotheses add <run-id> --summary "..." --experiment "..."
 uv run co-scientist hypotheses add <run-id> --file idea.md
 uv run co-scientist review add <hyp-id> --verdict pass --critique "..." --score novelty=5
-uv run co-scientist hypotheses mark <hyp-id> --preferred   # always debated, evolved first
+uv run co-scientist hypotheses mark <hyp-id> --preferred   # first pick for matches and evolution
 uv run co-scientist hypotheses mark <hyp-id> --rejected    # out of the tournament
 uv run co-scientist run pause <run-id>                     # pauses after in-flight tasks finish
 uv run co-scientist run start <run-id>                     # resumes without repeating work
@@ -62,10 +62,14 @@ uv run co-scientist status <run-id> --top 10
 ```
 
 It shows the leaderboard, each configured budget limit with what is used and what is left, and the
-task counts per agent, plus how many model calls were made and how many failed. Every model call is
-recorded with its agent, task, model, endpoint host, token counts, duration and estimated cost
-(none when the profile has no pricing, as with a local model), so a run's cost can be audited
-afterwards. A failed call is recorded too, with its error.
+task counts per agent, plus how many model calls were made and how many failed. Every completion
+call an agent makes is recorded with its agent, task, model, endpoint host, token counts, duration
+and estimated cost (none when the profile has no pricing, as with a local model), so a run's cost
+can be audited afterwards. A failed call is recorded too, with its error and no cost.
+
+One gap: if you configure an `embedding_model`, the Proximity agent's embedding calls are not yet
+recorded or counted against the budget, so they do not appear in `status`. The default similarity
+backend is TF-IDF and makes no model calls, so this only affects runs with an embedding profile.
 
 A hypothesis you add is reviewed first, then competes like any other. Your reviews and marks are
 given to the meta-review agent in their own section, so they are never crowded out by the agents'

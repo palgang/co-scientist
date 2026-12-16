@@ -650,7 +650,8 @@ def hypotheses_add(
 def hypotheses_mark(
     hypothesis_id: str,
     preferred: Annotated[
-        bool, typer.Option("--preferred", help="Always debate it and evolve it first.")
+        bool,
+        typer.Option("--preferred", help="Give it a match slot first, and evolve it first."),
     ] = False,
     rejected: Annotated[
         bool, typer.Option("--rejected", help="Remove it from the tournament.")

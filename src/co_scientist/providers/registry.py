@@ -254,7 +254,9 @@ class AgentLLM:
     def _record_error(self, exc: Exception, duration_ms: int) -> None:
         """A failed call is audited too, so cost and debugging see every attempt (FR-022).
 
-        Token counts are unknown for a failed call, so they stay zero and the cost stays None.
+        A failed call records no tokens, so its cost is zero when the profile has pricing. It
+        stays None only when pricing is unknown, as on the success path, so a failure is not
+        reported as a call of unknown price.
         """
         self.recorder(
             ModelCallRecord(
@@ -268,7 +270,7 @@ class AgentLLM:
                 duration_ms=duration_ms,
                 stop_reason="error",
                 structured_output_mode=self.mode.value,
-                estimated_cost_usd=None,
+                estimated_cost_usd=0.0 if self.profile.pricing else None,
                 error=f"{type(exc).__name__}: {exc}"[:2000],
             )
         )

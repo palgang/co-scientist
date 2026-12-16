@@ -24,6 +24,8 @@ from co_scientist.supervisor.task_queue import TaskQueue
 
 # A scientist's hypothesis is reviewed before anything else in the queue.
 SCIENTIST_PRIORITY = 4
+# A run in one of these states will not execute again, so nothing would apply a pending control.
+TERMINAL = {RunStatus.COMPLETED, RunStatus.REFUSED}
 STEERABLE = {RunStatus.DRAFT, RunStatus.RUNNING, RunStatus.PAUSED, RunStatus.STOPPED}
 
 
@@ -41,14 +43,28 @@ def _steerable(memory: ContextMemory, run_id: str) -> Run:
     return run
 
 
-def _defer_or_apply(memory: ContextMemory, run: Run, control: RunControl) -> RunControl:
-    """Hand the change to an executing supervisor, or apply it now."""
-    if run.status == RunStatus.RUNNING:
-        memory.put(control)
-        return control
+def _apply_now(memory: ContextMemory, control: RunControl) -> RunControl:
     control.outcome = apply_control(memory, control)
     control.handled_at = utcnow()
     memory.put(control)
+    return control
+
+
+def _defer_or_apply(memory: ContextMemory, run: Run, control: RunControl) -> RunControl:
+    """Hand the change to an executing supervisor, or apply it now.
+
+    The run can finish between the status check and the write, and a finished run never
+    executes again, so the control is re-checked afterwards and applied here if the run ended
+    meanwhile. Without that an unsafe review could leave its hypothesis in the rankings.
+    """
+    if run.status != RunStatus.RUNNING:
+        return _apply_now(memory, control)
+    memory.put(control)
+    if memory.get(Run, run.id).status in TERMINAL:
+        fresh = memory.get(RunControl, control.id)
+        if fresh.handled_at is None:
+            return _apply_now(memory, fresh)
+        return fresh
     return control
 
 
@@ -116,8 +132,11 @@ def add_review(
 
 
 def mark(memory: ContextMemory, hypothesis_id: str, value: ScientistMark) -> RunControl:
-    """Mark a hypothesis preferred (always debated, first choice to evolve) or rejected
-    (removed from the tournament)."""
+    """Mark a hypothesis preferred or rejected.
+
+    Preferred: first in line for a match slot, counted among the leaders when choosing the
+    debate format, and the first choice of parent to evolve. Rejected: out of the tournament.
+    """
     h = memory.get(Hypothesis, hypothesis_id)
     run = _steerable(memory, h.run_id)
     if value == ScientistMark.PREFERRED and h.status in (

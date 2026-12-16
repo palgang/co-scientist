@@ -58,9 +58,12 @@ def select_pairs(
         k = _key(x, y)
         played_counts[k] = played_counts.get(k, 0) + 1
     used = set(busy)
-    top = set(top_ids(pool, top_k)) | (set(pinned) & {c.id for c in pool})
+    pins = set(pinned)
+    top = set(top_ids(pool, top_k)) | (pins & {c.id for c in pool})
     candidates = [c for c in pool if c.id not in used]
-    order = sorted(candidates, key=lambda c: (c.matches_played, rng.random()))
+    # Pinned contenders are picked first, so a preferred hypothesis gets a slot whenever one
+    # is free, not only the debate format once chosen.
+    order = sorted(candidates, key=lambda c: (c.id not in pins, c.matches_played, rng.random()))
     pairs: list[Pair] = []
     for a in order:
         if len(pairs) >= n:
