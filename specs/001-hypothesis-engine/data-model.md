@@ -183,5 +183,7 @@ A run that is not executing applies them immediately, and drops a stale pause wh
 `id`, `task_id`, `agent`, `model_profile`, `provider`, `model`, `endpoint_host`, `input_tokens`,
 `output_tokens`, `cache_read_tokens`, `duration_ms`, `stop_reason`, `structured_output_mode`
 (native or prompted), `estimated_cost_usd` (None when pricing is unknown), `error` (None on
-success; set on a failed call, whose token counts stay zero and whose cost stays None). Never
-stores credentials.
+success; set on a failed call, whose token counts stay zero and whose cost is therefore 0.0 when
+the profile has pricing, and None only when pricing is unknown, so a failure is never counted as
+a call of unknown price). `duration_ms` on a failed call covers that attempt alone, not the tool
+execution of earlier turns. Never stores credentials.

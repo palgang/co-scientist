@@ -326,31 +326,27 @@ class AgentLLM:
                 )
         responses: list[ModelResponse] = []
 
-        durations: list[int] = []
-
         def hook(response: ModelResponse, duration_ms: int) -> None:
             responses.append(response)
-            durations.append(duration_ms)
             self._record(response, duration_ms)
 
+        def on_error(exc: Exception, duration_ms: int) -> None:
+            # The loop times each call itself, so a failure is charged only for its own attempt
+            # and not for the tool execution of the turns before it.
+            self._record_error(exc, duration_ms)
+
         messages = [Message(role="user", text=user)]
-        started_loop = time.monotonic()
-        try:
-            final, history = await run_tool_loop(
-                self.provider,
-                full_system,
-                messages,
-                list(tools),
-                executors or {},
-                self.settings,
-                output,
-                hook,
-            )
-        except ProviderError as exc:
-            # The hook recorded every turn that returned; record the one that failed.
-            elapsed = int((time.monotonic() - started_loop) * 1000)
-            self._record_error(exc, max(0, elapsed - sum(durations)))
-            raise
+        final, history = await run_tool_loop(
+            self.provider,
+            full_system,
+            messages,
+            list(tools),
+            executors or {},
+            self.settings,
+            output,
+            hook,
+            on_error=on_error,
+        )
         self._raise_on_refusal(final)
         sources = [s for r in responses for s in r.sources]
         try:
