@@ -1,7 +1,8 @@
 """Similarity backends for the Proximity agent (research.md R8).
 
-Three backends, chosen by the capability check: embeddings from a configured embedding profile,
-model-judged pairwise grouping for small pools, and TF-IDF as the dependency-free default.
+Two backends, chosen by the capability check: embeddings from a configured embedding profile, and
+TF-IDF as the dependency-free default. The model names the resulting clusters; it does not decide
+which hypotheses belong together.
 """
 
 from __future__ import annotations

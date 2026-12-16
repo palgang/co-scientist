@@ -22,11 +22,12 @@ cost audit, driven from a CLI.
 
 ```bash
 uv sync --all-extras
-uv run ruff check . && uv run mypy && uv run pytest    # offline, deterministic
+uv run ruff format --check . && uv run ruff check . && uv run mypy && uv run pytest
 
 # Models: Claude for every agent by default. See docs/models.md to change this.
 ant auth login            # or export ANTHROPIC_API_KEY=...
-uv run co-scientist models check
+uv run co-scientist models list     # profiles and the resolved agent -> model table
+uv run co-scientist models check    # validate the config and reach each endpoint
 
 uv run co-scientist goal new "Explain stress-induced nutrient uptake in plants" \
   --constraint "Experiments must be feasible in a standard wet lab"
@@ -38,10 +39,23 @@ uv run co-scientist hypotheses show <hypothesis-id>
 uv run co-scientist export <run-id> --format md --out results.md
 ```
 
+`run plan` writes a **draft**: the evaluation criteria, budget, concurrency and the agent -> model
+table are yours to inspect, and `run edit <run-id>` changes any of them until you start it. The
+budget limits (`--budget-tokens`, `--budget-cost`, `--budget-time`, `--max-iterations`) combine, and
+with none of them a run stops after one iteration; a token budget under 50,000 is refused, because
+one iteration cannot finish inside it. `run start` resumes a run that was paused or interrupted
+without repeating finished work, and `--seed` fixes the match pairing when you want a run to be
+reproducible.
+
+The test suite is offline and deterministic: it replays recorded model responses and talks to local
+stub servers, so it needs no credentials and makes no outbound calls.
+
 ## Steering a run
 
-Your own input outranks the agents'. You can steer a run while it executes, or between runs; a
-running supervisor picks up each change within about a second.
+Your own input outranks the agents'. You can steer a run while it executes, from a second terminal,
+or between runs; a running supervisor picks up each change within about a second. Both sides take
+the workspace's write lock for each change, so a hypothesis, review or pause is never stranded on a
+run that has just ended.
 
 ```bash
 uv run co-scientist hypotheses add <run-id> --summary "..." --experiment "..."
@@ -108,8 +122,20 @@ and cost reporting.
 - **Generation** proposes hypotheses by literature exploration and simulated debate.
 - **Reflection** peer-reviews each one for correctness, novelty, quality, testability and safety.
 - **Ranking** runs an Elo tournament: single-turn comparisons, and multi-turn debates at the top.
+- **Proximity** clusters the hypotheses by similarity, so near-duplicates do not crowd the
+  tournament and the overview can report distinct directions. It uses embeddings when an embedding
+  profile is configured, and TF-IDF otherwise.
+- **Evolution** improves the leaders and the scientist's own picks: sharpening a hypothesis,
+  combining two, or taking a deliberately out-of-box angle. Every child keeps its parents, so
+  `hypotheses show` traces where an idea came from.
+- **Meta-review** reads the accumulated reviews each iteration and writes the feedback that steers
+  the next one, then the final research overview and its directions. Your own reviews and marks get
+  their own section, so the agents' reviews never crowd them out.
+- Each iteration runs that loop — generate, review, cluster, evolve, rank — until a budget limit or
+  the iteration count is reached, or you pause it.
 - Everything is persisted in SQLite: hypotheses with full provenance, reviews, matches, retrieved
-  sources and every model call with its tokens, duration and cost.
+  sources and every model call with its tokens, duration and cost. One workspace is one directory,
+  so a run can be inspected, resumed or steered from another terminal while it executes.
 
 ## Does it actually help?
 
@@ -126,6 +152,20 @@ that no test can settle. [`docs/evaluation.md`](docs/evaluation.md) is the pre-r
 for putting it to domain experts: blinded side-by-side comparisons, a fixed analysis, and a
 published result whether it passes or fails. It has not been run yet, so the repository makes no
 claim about hypothesis quality.
+
+## Where things are
+
+| Path | What it holds |
+|---|---|
+| `src/co_scientist/agents/` | The six agents, one module each |
+| `src/co_scientist/supervisor/` | The run loop, task queue and budget tracking |
+| `src/co_scientist/providers/` | Provider adapters, the capability check and the tool loop |
+| `src/co_scientist/memory/` | The SQLite workspace |
+| `src/co_scientist/steering.py`, `cli.py`, `export.py` | Scientist steering, the CLI and exports |
+| `docs/models.md`, `docs/evaluation.md` | Model configuration; the evaluation protocol |
+| `examples/config/` | A mixed hosted/on-prem config and an air-gapped one |
+| `scripts/` | The offline walkthrough and the evaluation-packet builder |
+| `specs/001-hypothesis-engine/` | Spec, plan, data model, contracts and tasks |
 
 ## Spec-driven development
 
