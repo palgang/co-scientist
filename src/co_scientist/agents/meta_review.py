@@ -12,7 +12,7 @@ from co_scientist.models.hypothesis import (
     HypothesisStatus,
     ScientistMark,
 )
-from co_scientist.models.review import Review, Reviewer
+from co_scientist.models.review import Review, Reviewer, ReviewVerdict
 from co_scientist.models.telemetry import AgentTask
 from co_scientist.models.tournament import Cluster, MetaReview, ResearchDirection, TournamentMatch
 
@@ -39,10 +39,21 @@ class OverviewOutput(BaseModel):
 
 
 def _ranked(ctx: AgentContext) -> list[Hypothesis]:
+    """Ranked hypotheses, minus any an unsafe review has been written for.
+
+    A hypothesis flagged unsafe is withheld by a control the supervisor applies between loop
+    passes, so for a moment it is still ranked. The overview is exported, so it reads the
+    reviews rather than trusting the status alone (FR-021).
+    """
+    unsafe = {
+        r.hypothesis_id
+        for r in ctx.memory.list(Review, run_id=ctx.run.id)
+        if r.verdict == ReviewVerdict.UNSAFE
+    }
     ranked = [
         h
         for h in ctx.memory.list(Hypothesis, run_id=ctx.run.id)
-        if h.status == HypothesisStatus.RANKED
+        if h.status == HypothesisStatus.RANKED and h.id not in unsafe
     ]
     return sorted(ranked, key=lambda h: (-(h.elo or 0.0), h.id))
 
@@ -89,10 +100,14 @@ class MetaReviewAgent:
         hyps = ctx.memory.list(Hypothesis, run_id=ctx.run.id)
         # FR-021: withheld hypotheses' critiques and debates must not flow into feedback,
         # which is injected into later prompts and exported.
+        stored_reviews = ctx.memory.list(Review, run_id=ctx.run.id)
+        # A hypothesis an unsafe review has been written for counts as withheld here even before
+        # the supervisor applies the withholding: this task may be running in the window between
+        # the scientist's write and that control, and an unsafe hypothesis must not slip into
+        # feedback through it.
         withheld = {h.id for h in hyps if h.status == HypothesisStatus.WITHHELD}
-        all_reviews = [
-            r for r in ctx.memory.list(Review, run_id=ctx.run.id) if r.hypothesis_id not in withheld
-        ]
+        withheld |= {r.hypothesis_id for r in stored_reviews if r.verdict == ReviewVerdict.UNSAFE}
+        all_reviews = [r for r in stored_reviews if r.hypothesis_id not in withheld]
         # The scientist's reviews get their own section, so agent reviews never crowd them out.
         reviews = [r for r in all_reviews if r.reviewer != Reviewer.SCIENTIST][-MAX_ITEMS:]
         scientist_text = _scientist_input(hyps, all_reviews)

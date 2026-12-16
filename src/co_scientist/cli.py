@@ -454,13 +454,13 @@ def run_pause(run_id: str) -> None:
         control = steering.request_pause(ws.memory, run_id)
     except (steering.SteeringError, NotFoundError) as exc:
         fail(str(exc))
-    if state.json_output:
-        emit({"run_id": run_id, "control_id": control.id, "status": "pause requested"})
-    else:
-        console.print(
-            f"Pause requested for run {run_id}: it pauses once its in-flight tasks finish. "
-            "Resume with `co-scientist run start`."
-        )
+    # The run can finish while the request is being written, in which case the control comes
+    # back already closed; reporting "pause requested" then would be a false result.
+    _report_control(
+        control,
+        f"pause requested: run {run_id} pauses once its in-flight tasks finish. "
+        "Resume with `co-scientist run start`.",
+    )
 
 
 @app.command("status")

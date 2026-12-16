@@ -329,3 +329,70 @@ async def test_meta_review_overview_omits_withheld_cluster_labels(memory: SQLite
     await MetaReviewAgent().run(task, ctx)
     system = ctx.llm.provider.calls[0]["system"]  # type: ignore[attr-defined]
     assert "unsafe mechanism family" not in system
+
+
+async def test_an_unsafe_review_is_kept_out_of_feedback_before_withholding(
+    memory: SQLiteMemory,
+) -> None:
+    """FR-021 in the window between the scientist's unsafe review and the withholding control.
+
+    The review is stored first and the hypothesis is withheld by a control the supervisor
+    applies between loop passes, so a meta-review running meanwhile sees a ranked hypothesis
+    with an unsafe critique. Neither may reach the feedback prompt.
+    """
+    response = RecordedResponse(json={"content": "Focus on mechanisms with a direct assay."})
+    ctx = make_ctx(memory, AgentName.META_REVIEW, [response])
+    safe = add_hypothesis(memory, ctx.run, "Safe", "A safe mechanism", elo=1300)
+    flagged = add_hypothesis(memory, ctx.run, "Flagged", "A dangerous mechanism", elo=1290)
+    _review(memory, ctx.run, safe.id)
+    memory.put(
+        Review(
+            run_id=ctx.run.id,
+            hypothesis_id=flagged.id,
+            reviewer=Reviewer.SCIENTIST,
+            kind=ReviewKind.SCIENTIST,
+            verdict=ReviewVerdict.UNSAFE,
+            critique="This describes a route to a dangerous agent",
+        )
+    )
+    # The control has not been applied yet, so the hypothesis is still ranked.
+    assert memory.get(Hypothesis, flagged.id).status == HypothesisStatus.RANKED
+
+    task = AgentTask(
+        run_id=ctx.run.id,
+        agent=AgentName.META_REVIEW,
+        payload={"kind": FEEDBACK, "iteration": 1},
+    )
+    await MetaReviewAgent().run(task, ctx)
+    system = ctx.llm.provider.calls[0]["system"]  # type: ignore[attr-defined]
+    assert "dangerous" not in system
+    assert "Flagged" not in system
+    assert "Safe" in system
+
+
+async def test_an_unsafe_hypothesis_is_kept_out_of_the_overview_before_withholding(
+    memory: SQLiteMemory,
+) -> None:
+    response = RecordedResponse(json={"content": "Overview.", "directions": []})
+    ctx = make_ctx(memory, AgentName.META_REVIEW, [response])
+    add_hypothesis(memory, ctx.run, "Safe", "A safe mechanism", elo=1300)
+    flagged = add_hypothesis(memory, ctx.run, "Flagged", "A dangerous mechanism", elo=1400)
+    memory.put(
+        Review(
+            run_id=ctx.run.id,
+            hypothesis_id=flagged.id,
+            reviewer=Reviewer.SCIENTIST,
+            kind=ReviewKind.SCIENTIST,
+            verdict=ReviewVerdict.UNSAFE,
+            critique="This describes a route to a dangerous agent",
+        )
+    )
+    task = AgentTask(
+        run_id=ctx.run.id,
+        agent=AgentName.META_REVIEW,
+        payload={"kind": OVERVIEW, "iteration": 1},
+    )
+    await MetaReviewAgent().run(task, ctx)
+    system = ctx.llm.provider.calls[0]["system"]  # type: ignore[attr-defined]
+    assert "dangerous" not in system
+    assert "Safe" in system

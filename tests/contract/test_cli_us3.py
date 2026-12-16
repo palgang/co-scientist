@@ -11,6 +11,8 @@ import pytest
 from typer.testing import CliRunner
 
 from co_scientist import cli
+from co_scientist.models.base import utcnow
+from co_scientist.models.control import ControlAction, RunControl
 from co_scientist.models.model_config import ModelProfile
 from co_scientist.providers.fake import FakeModelProvider
 from co_scientist.providers.registry import ProviderRegistry
@@ -262,3 +264,33 @@ def test_status_rejects_an_unknown_run(tmp_path: Path, fake_providers: None) -> 
     result = invoke(tmp_path, "status", "run_NOPE")
     assert result.exit_code == 1
     assert "not found" in result.output
+
+
+def test_pause_reports_the_real_outcome_when_the_run_ends_first(
+    tmp_path: Path, fake_providers: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`run pause` must not claim a pause that the finished run will never act on."""
+    run_id = planned_run(tmp_path)
+    closed = RunControl(
+        run_id=run_id,
+        action=ControlAction.PAUSE,
+        handled_at=utcnow(),
+        outcome="ignored: the run finished before the pause took effect",
+    )
+    monkeypatch.setattr(cli.steering, "request_pause", lambda memory, rid: closed)
+    result = invoke(tmp_path, "run", "pause", run_id)
+    assert result.exit_code == 0
+    payload = parse(result)
+    assert payload["pending"] is False
+    assert payload["outcome"] == "ignored: the run finished before the pause took effect"
+    assert "pause requested" not in result.output
+
+
+def test_pause_reports_a_queued_request_on_a_running_run(
+    tmp_path: Path, fake_providers: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = planned_run(tmp_path)
+    pending = RunControl(run_id=run_id, action=ControlAction.PAUSE)
+    monkeypatch.setattr(cli.steering, "request_pause", lambda memory, rid: pending)
+    payload = parse(invoke(tmp_path, "run", "pause", run_id))
+    assert payload["pending"] is True

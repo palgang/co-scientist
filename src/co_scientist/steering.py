@@ -20,7 +20,7 @@ from co_scientist.models.hypothesis import (
 )
 from co_scientist.models.review import Review, Reviewer, ReviewKind, ReviewVerdict
 from co_scientist.models.run import Run, RunStatus
-from co_scientist.models.telemetry import TaskStatus
+from co_scientist.models.telemetry import AgentTask, TaskStatus
 from co_scientist.supervisor.task_queue import TaskQueue
 
 # A scientist's hypothesis is reviewed before anything else in the queue.
@@ -105,13 +105,21 @@ def add_hypothesis(
         # The run finished between the status check and these two writes. A finished run never
         # executes again, so nothing would ever review or rank this hypothesis. Close both
         # records rather than leave a queued task and a hypothesis that cannot compete.
+        #
+        # The supervisor may also have claimed and finished the task inside that same window,
+        # so both records are read back: finished work is never overwritten, and the hypothesis
+        # is only closed while it is still untouched.
+        fresh_task = memory.get(AgentTask, task.id)
+        fresh_h = memory.get(Hypothesis, h.id)
+        if fresh_task.status != TaskStatus.QUEUED or fresh_h.status != HypothesisStatus.NEW:
+            return fresh_h
         reason = "the run finished before the hypothesis could be reviewed"
-        task.status = TaskStatus.FAILED
-        task.error = reason
-        task.finished_at = utcnow()
-        memory.put(task)
-        h.transition(HypothesisStatus.REJECTED, reason)
-        memory.put(h)
+        fresh_task.status = TaskStatus.FAILED
+        fresh_task.error = reason
+        fresh_task.finished_at = utcnow()
+        memory.put(fresh_task)
+        fresh_h.transition(HypothesisStatus.REJECTED, reason)
+        memory.put(fresh_h)
         raise SteeringError(
             f"run {run.id} finished while the hypothesis was being added, so it was not "
             "reviewed; start a new run to pursue it"

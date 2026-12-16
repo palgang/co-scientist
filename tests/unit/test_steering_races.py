@@ -85,3 +85,33 @@ def test_an_unsafe_review_written_as_the_run_ends_still_withholds(tmp_path) -> N
 
     assert control is not None and control.handled_at is not None
     assert memory.get(Hypothesis, h.id).status == HypothesisStatus.WITHHELD
+
+
+def test_a_hypothesis_reviewed_inside_the_race_window_is_not_clobbered(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """The supervisor can claim and finish the review before the run-ended check runs."""
+    memory = SQLiteMemory(tmp_path / "m.db")
+    run = _running_run(memory)
+    original = memory.put
+
+    def put(record: Record) -> None:
+        original(record)
+        if isinstance(record, AgentTask) and record.status == TaskStatus.QUEUED:
+            # The supervisor finishes the review, ranks the hypothesis, then the run ends.
+            done = memory.get(AgentTask, record.id)
+            done.status = TaskStatus.DONE
+            original(done)
+            h = memory.get(Hypothesis, str(record.payload["hypothesis_id"]))
+            h.transition(HypothesisStatus.REVIEWED, "reviewed")
+            h.transition(HypothesisStatus.RANKED, "entered the tournament")
+            h.elo = 1200.0
+            original(h)
+            fresh = memory.get(Run, run.id)
+            fresh.status = RunStatus.COMPLETED
+            original(fresh)
+
+    memory.put = put  # type: ignore[method-assign]
+    h = steering.add_hypothesis(memory, run.id, summary="A hypothesis that gets reviewed in time")
+
+    assert h.status == HypothesisStatus.RANKED
+    assert memory.get(Hypothesis, h.id).status == HypothesisStatus.RANKED
+    assert [t.status for t in memory.list(AgentTask, run_id=run.id)] == [TaskStatus.DONE]
