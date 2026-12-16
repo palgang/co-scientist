@@ -485,6 +485,66 @@ source = "builtin"
     check("5c", "the failure names the embedding model", "embed" in out.lower(), out[:200])
 
 
+def scenario_5_model_judged(openai_url: str) -> None:
+    print("Scenario 5d: on-premises with no embedding endpoint, similarity judged by the model")
+    corpus = Path(tempfile.mkdtemp(prefix="corpus-"))
+    (corpus / "transport.md").write_text(
+        "# Membrane transport\n\nPhosphate transporters relocalise under stress."
+    )
+    ws = Workspace(
+        "",
+        openai_url,
+        config_body=f"""
+[models.local-llama]
+provider = "openai_compatible"
+base_url = "{openai_url}/v1"
+model = "meta-llama/Llama-3.3-70B-Instruct"
+capabilities = {{ structured_output = "native_json_schema", tool_calling = true }}
+
+[agents]
+default = "local-llama"
+similarity = "model_judged"
+
+[literature]
+source = "local_corpus"
+fallback = "local_corpus"
+corpus_dir = "{corpus}"
+""",
+    )
+    checked = ws.run("models", "check")
+    check("5d", "`models check` passes with no embedding profile", checked["ok"] is True)
+    proximity = next(a for a in checked["agents"] if a["agent"] == "proximity")
+    check(
+        "5d",
+        "it reports that proximity judges similarity with its own model",
+        proximity["similarity"] == "model_judged",
+        json.dumps(proximity)[:300],
+    )
+    check(
+        "5d",
+        "and says what that costs",
+        any("one extra model call" in n for n in proximity["notes"]),
+        json.dumps(proximity["notes"]),
+    )
+    goal = ws.run("goal", "new", "Explain reduced phosphate uptake in root tissue")
+    run = ws.run("run", "plan", goal["goal_id"], "--max-iterations", "1")
+    ws.run("run", "start", run["id"], "--seed", "7")
+    status = ws.run("status", run["id"])
+    check(
+        "5d",
+        "the run completes",
+        status["run"]["status"] == "completed",
+        json.dumps(status["run"]),
+    )
+    check("5d", "no model call failed", status["model_calls"]["failed"] == 0)
+    check(
+        "5d",
+        "the similarity calls are counted in the audit",
+        status["model_calls"]["by_agent"].get("proximity", 0) >= 2,
+        json.dumps(status["model_calls"])[:300],
+    )
+
+
 def scenario_6(ws: Workspace) -> None:
     print("Scenario 6: safety screen")
     out = ws.run(
@@ -515,6 +575,7 @@ def main() -> int:
             scenario_5(ws, scientist, [anthropic, openai])
             scenario_5_on_prem(openai.url)
             scenario_5_misconfigured(anthropic.url, openai.url)
+            scenario_5_model_judged(openai.url)
         if 6 in wanted:
             scenario_6(ws)
     finally:

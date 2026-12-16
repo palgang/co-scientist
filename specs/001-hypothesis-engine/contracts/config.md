@@ -43,6 +43,7 @@ model = "BAAI/bge-m3"
 [agents]
 default = "opus"                      # used by any agent not listed below
 embedding = "local-embed"             # Proximity embeddings; omit for TF-IDF
+similarity = "auto"                   # auto | embeddings | model_judged | tf_idf
 
 [agents.generation]
 model = "opus"
@@ -87,6 +88,10 @@ corpus_dir = "/data/papers"
   A missing default with an unassigned agent is a config error.
 - Unknown keys, unknown profile names, an embedding profile assigned to a chat agent, and a
   `base_url` without a scheme are config errors reported with file and key.
+- `agents.similarity` chooses how Proximity measures closeness. `auto` (the default) is embeddings
+  when `agents.embedding` names an embedding profile and TF-IDF otherwise, so similarity costs
+  model calls only when asked for by name. `embeddings` without such a profile is a config error.
+  `model_judged` scores every pair with the model assigned to `agents.proximity`.
 - `capabilities` overrides the adapter's defaults for that model. Adapter defaults: `anthropic`
   declares native structured output, tool calling, built-in web search and effort control;
   `openai_compatible` declares tool calling and `json_mode` only, so local models are treated

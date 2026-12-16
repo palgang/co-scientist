@@ -17,6 +17,7 @@ from co_scientist.models.model_config import (
     ModelProfile,
     ModelSettings,
     ProviderName,
+    SimilarityMethod,
     StructuredOutputMode,
 )
 from co_scientist.models.run import LiteratureSourceKind, RunConfiguration
@@ -72,6 +73,7 @@ class AgentPlan:
     literature: LiteratureMode
     literature_source: LiteratureSourceKind
     debate: bool
+    similarity: SimilarityMethod | None = None
     problems: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -82,6 +84,17 @@ class CapabilityError(Exception):
     def __init__(self, problems: list[str]) -> None:
         super().__init__("; ".join(problems))
         self.problems = problems
+
+
+def resolve_similarity(method: SimilarityMethod, embeddings_available: bool) -> SimilarityMethod:
+    """Which backend the Proximity agent will actually use.
+
+    `auto` resolves to embeddings when a usable embedding profile is configured and TF-IDF
+    otherwise, so similarity never costs model calls unless a run asks for it by name.
+    """
+    if method != SimilarityMethod.AUTO:
+        return method
+    return SimilarityMethod.EMBEDDINGS if embeddings_available else SimilarityMethod.TF_IDF
 
 
 def structured_mode(profile: ModelProfile) -> StructuredMode:
@@ -110,7 +123,7 @@ def plan_agents(config: RunConfiguration) -> dict[AgentName, AgentPlan]:
                 LiteratureMode.NONE,
                 LiteratureSourceKind.NONE,
                 False,
-                [f"{agent.value}: unknown model profile {name!r}"],
+                problems=[f"{agent.value}: unknown model profile {name!r}"],
             )
             continue
         caps = profile.capabilities
@@ -157,13 +170,32 @@ def plan_agents(config: RunConfiguration) -> dict[AgentName, AgentPlan]:
                 plan.literature = LiteratureMode.RETRIEVE_THEN_GENERATE
                 plan.notes.append("no tool calling: retrieve-then-generate")
         plans[agent] = plan
+    proximity = plans[AgentName.PROXIMITY]
+    embeddings_ok = False
     if config.embedding_model is not None:
         emb = config.profiles.get(config.embedding_model)
         if emb is None or emb.kind != ModelKind.EMBEDDING:
-            plans[AgentName.PROXIMITY].problems.append(
+            proximity.problems.append(
                 f"proximity: embedding model {config.embedding_model!r} is missing or not an "
                 "embedding profile"
             )
+        else:
+            embeddings_ok = True
+    proximity.similarity = resolve_similarity(config.similarity, embeddings_ok)
+    if config.similarity == SimilarityMethod.EMBEDDINGS and not embeddings_ok:
+        proximity.problems.append(
+            'proximity: similarity = "embeddings" needs an embedding profile in agents.embedding'
+        )
+    if proximity.similarity == SimilarityMethod.MODEL_JUDGED:
+        proximity.notes.append(
+            f"similarity judged by {proximity.profile!r}: one extra model call per clustering"
+        )
+    elif proximity.similarity == SimilarityMethod.EMBEDDINGS:
+        proximity.notes.append(f"similarity: embeddings from {config.embedding_model!r}")
+    elif config.similarity == SimilarityMethod.AUTO:
+        proximity.notes.append("similarity: TF-IDF (no embedding profile configured)")
+    else:
+        proximity.notes.append("similarity: TF-IDF")
     return plans
 
 

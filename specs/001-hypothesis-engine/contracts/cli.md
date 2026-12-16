@@ -15,7 +15,7 @@ lacks a capability its agent needs and no fallback exists.
 | `co-scientist run edit <run-id>` | Edit a draft configuration | `--criterion`, budget options | Updated configuration |
 | `co-scientist run start <run-id>` | Start or resume a run | `--follow` to stream status | Final status and stop reason |
 | `co-scientist run pause <run-id>` | Pause after in-flight tasks finish | | Status |
-| `co-scientist status <run-id>` | Live status | `--top N` (default 10) | Leaderboard, budget used/left, tasks per agent and state |
+| `co-scientist status <run-id>` | Live status | `--top N` (default 10) | Leaderboard, budget used/left, tasks per agent and state, and model calls: total, failed, unknown-price and per agent |
 | `co-scientist hypotheses list <run-id>` | Ranked list | `--all` to include rejected/withheld | id, rank, Elo, summary, status |
 | `co-scientist hypotheses show <hyp-id>` | Full detail | | Text, reviews, matches, Elo history, cluster, lineage, sources |
 | `co-scientist hypotheses add <run-id>` | Scientist hypothesis | `--summary`, `--rationale`, `--experiment` or `--file` | Hypothesis id |

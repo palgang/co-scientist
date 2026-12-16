@@ -9,7 +9,11 @@ from typing import ClassVar
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from co_scientist.models.base import AgentName, Record
-from co_scientist.models.model_config import AgentModelAssignment, ModelProfile
+from co_scientist.models.model_config import (
+    AgentModelAssignment,
+    ModelProfile,
+    SimilarityMethod,
+)
 
 
 class RunStatus(StrEnum):
@@ -113,6 +117,7 @@ class RunConfiguration(BaseModel):
     default_model: str
     agent_models: dict[AgentName, AgentModelAssignment] = Field(default_factory=dict)
     embedding_model: str | None = None
+    similarity: SimilarityMethod = SimilarityMethod.AUTO
     literature_source: LiteratureSettings = Field(default_factory=LiteratureSettings)
     profiles: dict[str, ModelProfile] = Field(default_factory=dict)
 

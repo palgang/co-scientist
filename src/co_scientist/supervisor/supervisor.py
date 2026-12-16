@@ -30,7 +30,7 @@ from co_scientist.models.hypothesis import (
     Provenance,
     ScientistMark,
 )
-from co_scientist.models.model_config import ModelKind, ModelSettings
+from co_scientist.models.model_config import ModelKind, ModelSettings, SimilarityMethod
 from co_scientist.models.review import Review, ReviewKind, ReviewVerdict
 from co_scientist.models.run import (
     Budget,
@@ -59,7 +59,12 @@ from co_scientist.providers.registry import (
 )
 from co_scientist.ranking import elo
 from co_scientist.ranking.pairing import Contender, converged, select_pairs, top_ids
-from co_scientist.similarity import EmbeddingSimilarity, SimilarityBackend, TfidfSimilarity
+from co_scientist.similarity import (
+    EmbeddingSimilarity,
+    ModelJudgedSimilarity,
+    SimilarityBackend,
+    TfidfSimilarity,
+)
 from co_scientist.steering import apply_control, pending_controls
 from co_scientist.supervisor.budget import BudgetTracker
 from co_scientist.supervisor.safety import screen_goal
@@ -116,6 +121,7 @@ def run_configuration(
         default_model=default,
         agent_models=dict(app.agent_models),
         embedding_model=app.embedding_model,
+        similarity=app.similarity,
         literature_source=app.literature,
         profiles=dict(app.profiles),
         **overrides,
@@ -206,10 +212,33 @@ class Supervisor:
         return record
 
     def _similarity(
-        self, config: RunConfiguration, state: _RunState | None = None, task_id: str | None = None
+        self,
+        config: RunConfiguration,
+        goal: ResearchGoal,
+        llm: AgentLLM,
+        state: _RunState | None = None,
+        task_id: str | None = None,
     ) -> SimilarityBackend:
+        """The backend the Proximity agent gets, per `agents.similarity`.
+
+        `auto` never spends model calls on similarity: embeddings when an embedding profile is
+        configured, TF-IDF otherwise. `llm` is the Proximity agent's own recorded caller, so a
+        model-judged run's similarity calls are metered and audited like any other.
+        """
         name = config.embedding_model
-        if name is not None and config.profiles[name].kind == ModelKind.EMBEDDING:
+        available = name is not None and config.profiles[name].kind == ModelKind.EMBEDDING
+        method = config.similarity
+        if method == SimilarityMethod.TF_IDF:
+            return TfidfSimilarity()
+        if method == SimilarityMethod.MODEL_JUDGED:
+            return ModelJudgedSimilarity(llm, goal.describe())
+        if method == SimilarityMethod.EMBEDDINGS or available:
+            if not available:
+                # Validation refuses this configuration, so a run can only reach it by editing the
+                # stored config; judging by model is closer to what was asked than lexical overlap.
+                return ModelJudgedSimilarity(llm, goal.describe())
+            assert name is not None
+            # Metered: each embedding call is recorded and charged to the run budget.
             client = EmbeddingClient(
                 agent=AgentName.PROXIMITY,
                 profile=config.profiles[name],
@@ -682,7 +711,13 @@ class Supervisor:
             plan=plan,
             literature=self._literature(state, plan),
             collector=SourceCollector(state.run.id),
-            similarity=self._similarity(state.run.config, state, task.id),
+            similarity=self._similarity(
+                state.run.config,
+                state.goal,
+                self.llm(state.run.config, AgentName.PROXIMITY, state.run.id, task.id, state),
+                state,
+                task.id,
+            ),
             feedback=state.feedback,
             max_literature_results=state.run.config.literature_source.max_results,
         )
