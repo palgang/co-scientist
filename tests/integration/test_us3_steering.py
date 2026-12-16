@@ -148,3 +148,46 @@ async def test_marks_reach_an_executing_run_through_controls(memory: SQLiteMemor
     controls = memory.list(RunControl, run_id=run.id)
     assert controls and all(c.handled_at is not None for c in controls)
     assert controls[0].outcome == "marked preferred"
+
+
+async def test_a_control_written_during_finalization_is_not_stranded(
+    memory: SQLiteMemory,
+) -> None:
+    """The run is still RUNNING while it writes its overview, so a control can land there.
+
+    The writer sees a run that is not terminal and defers the control. Nothing would apply it
+    afterwards, because a finished run never executes again, so finalization drains them.
+    """
+    scientist = ScriptedScientist()
+    marked: list[str] = []
+
+    with stub_server(scientist, "anthropic") as server:
+        app = app_for(server.url)
+        supervisor = Supervisor(memory, ProviderRegistry(app.profiles), seed=11)
+        write_overview = supervisor._write_overview
+
+        async def steered(state):  # type: ignore[no-untyped-def]
+            # The scientist marks a hypothesis while the overview is being written, which is
+            # the window where the run is still RUNNING but will never execute again.
+            pool = [
+                h
+                for h in memory.list(Hypothesis, run_id=state.run.id)
+                if h.status == HypothesisStatus.RANKED
+            ]
+            if pool and not marked:
+                control = steering.mark(memory, pool[0].id, ScientistMark.REJECTED)
+                assert control.handled_at is None, "the control should be deferred, not applied"
+                marked.append(pool[0].id)
+            await write_overview(state)
+
+        supervisor._write_overview = steered  # type: ignore[method-assign]
+        goal = await supervisor.screen(ResearchGoal(text="Explain nutrient uptake"), app)
+        run = await supervisor.plan_run(
+            goal, app, Budget(max_iterations=1), concurrency=2, hypotheses_per_iteration=4
+        )
+        run = await supervisor.execute(run.id)
+
+    assert run.status == RunStatus.COMPLETED
+    assert marked, "the run produced no ranked hypothesis to mark"
+    assert steering.pending_controls(memory, run.id) == []
+    assert memory.get(Hypothesis, marked[0]).scientist_mark == ScientistMark.REJECTED

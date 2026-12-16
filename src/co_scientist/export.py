@@ -13,7 +13,7 @@ from typing import Any
 from co_scientist.memory.store import ContextMemory
 from co_scientist.models.goal import ResearchGoal
 from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
-from co_scientist.models.review import Review
+from co_scientist.models.review import Review, ReviewVerdict
 from co_scientist.models.run import Run
 from co_scientist.models.telemetry import SourceRecord
 from co_scientist.models.tournament import Cluster, MetaReview, TournamentMatch
@@ -47,7 +47,19 @@ def collect(memory: ContextMemory, run_id: str) -> RunExport:
     # FR-021: withheld hypotheses are kept out of exports entirely, and so is any
     # review or match transcript that refers to one.
     withheld = {h.id for h in hyps if h.status == HypothesisStatus.WITHHELD}
+    # A hypothesis flagged unsafe is withheld by a control the supervisor applies between loop
+    # passes, so for a moment the status alone still says ranked. The export reads the reviews
+    # too, so a run exported inside that window cannot leak it.
+    withheld |= {
+        r.hypothesis_id
+        for r in memory.list(Review, run_id=run_id)
+        if r.verdict == ReviewVerdict.UNSAFE
+    }
     visible = [h for h in hyps if h.id not in withheld]
+    # A hypothesis can be withheld after a meta-review wrote about it, and prose cannot be
+    # filtered by id. Any meta-review older than the withholding is dropped whole.
+    withheld_at = [h.updated_at for h in hyps if h.id in withheld]
+    last_withholding = max(withheld_at) if withheld_at else None
     ranked = sorted(
         (h for h in visible if h.status == HypothesisStatus.RANKED),
         key=lambda h: (-(h.elo or 0.0), h.id),
@@ -59,7 +71,18 @@ def collect(memory: ContextMemory, run_id: str) -> RunExport:
             continue
         reviews.setdefault(review.hypothesis_id, []).append(review)
     sources = {s.id: s for s in memory.list(SourceRecord, run_id=run_id)}
-    metas = memory.list(MetaReview, run_id=run_id)
+    metas = [
+        m
+        for m in memory.list(MetaReview, run_id=run_id)
+        if last_withholding is None or m.created_at >= last_withholding
+    ]
+    for meta in metas:
+        meta.directions = [
+            d.model_copy(
+                update={"hypothesis_ids": [h for h in d.hypothesis_ids if h not in withheld]}
+            )
+            for d in meta.directions
+        ]
     overviews = [m for m in metas if m.kind == OVERVIEW]
     return RunExport(
         run=run,

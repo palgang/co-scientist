@@ -127,6 +127,16 @@ def add_hypothesis(
     return h
 
 
+def informs_a_later_meta_review(memory: ContextMemory, run_id: str) -> bool:
+    """Will anything still read a review of this run?
+
+    A finished run never executes again, so a review written after it ended is a record on the
+    hypothesis and nothing more. An unsafe verdict still takes effect, because withholding is
+    applied by the writer, not by the run.
+    """
+    return memory.get(Run, run_id).status not in TERMINAL
+
+
 def add_review(
     memory: ContextMemory,
     hypothesis_id: str,
@@ -152,6 +162,7 @@ def add_review(
     memory.put(review)
     if verdict != ReviewVerdict.UNSAFE:
         return review, None
+
     control = RunControl(
         run_id=run.id,
         action=ControlAction.SCIENTIST_REVIEW,
@@ -221,6 +232,23 @@ def apply_control(memory: ContextMemory, control: RunControl) -> str:
     raise SteeringError(f"{control.action.value} is applied by the supervisor")
 
 
+def _cancel_queued_work(memory: ContextMemory, h: Hypothesis, reason: str) -> int:
+    """Drop queued tasks about a hypothesis that has left the tournament.
+
+    A queued task is claimed without re-reading the hypothesis, so without this a rejected or
+    withheld hypothesis still buys model calls whose results are then discarded. A task already
+    running cannot be stopped from here; the supervisor discards its result instead.
+    """
+    queue = TaskQueue(memory, h.run_id)
+    cancelled = 0
+    for task in queue.tasks(TaskStatus.QUEUED):
+        ids = {str(task.payload.get(k)) for k in ("hypothesis_id", "a_id", "b_id")}
+        if h.id in ids:
+            queue.fail(task, reason, retryable=False)
+            cancelled += 1
+    return cancelled
+
+
 def _apply_mark(memory: ContextMemory, hypothesis_id: str, value: ScientistMark) -> str:
     h = memory.get(Hypothesis, hypothesis_id)
     h.scientist_mark = value
@@ -231,6 +259,9 @@ def _apply_mark(memory: ContextMemory, hypothesis_id: str, value: ScientistMark)
     ):
         h.transition(HypothesisStatus.REJECTED, "rejected by the scientist")
         outcome = "rejected by the scientist and removed from the tournament"
+        cancelled = _cancel_queued_work(memory, h, "the scientist rejected this hypothesis")
+        if cancelled:
+            outcome += f"; {cancelled} queued task(s) dropped"
     elif value == ScientistMark.PREFERRED and h.status in (
         HypothesisStatus.REJECTED,
         HypothesisStatus.WITHHELD,
@@ -250,4 +281,8 @@ def _apply_review(memory: ContextMemory, review_id: str) -> str:
         return "already withheld"
     h.transition(HypothesisStatus.WITHHELD, "the scientist flagged it as unsafe")
     memory.put(h)
-    return "withheld: the scientist flagged it as unsafe"
+    outcome = "withheld: the scientist flagged it as unsafe"
+    cancelled = _cancel_queued_work(memory, h, "the scientist flagged this hypothesis as unsafe")
+    if cancelled:
+        outcome += f"; {cancelled} queued task(s) dropped"
+    return outcome

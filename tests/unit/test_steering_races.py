@@ -10,14 +10,15 @@ import pytest
 
 from co_scientist import steering
 from co_scientist.memory.sqlite_store import SQLiteMemory
-from co_scientist.models.base import Record
+from co_scientist.models.base import AgentName, Record
 from co_scientist.models.control import RunControl
 from co_scientist.models.goal import ResearchGoal, SafetyVerdict
-from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
+from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus, ScientistMark
 from co_scientist.models.review import ReviewVerdict
 from co_scientist.models.run import Budget, Run, RunConfiguration, RunStatus
 from co_scientist.models.telemetry import AgentTask, TaskStatus
 from co_scientist.steering import SteeringError
+from co_scientist.supervisor.task_queue import TaskQueue
 
 
 def _running_run(memory: SQLiteMemory) -> Run:
@@ -115,3 +116,44 @@ def test_a_hypothesis_reviewed_inside_the_race_window_is_not_clobbered(tmp_path)
     assert h.status == HypothesisStatus.RANKED
     assert memory.get(Hypothesis, h.id).status == HypothesisStatus.RANKED
     assert [t.status for t in memory.list(AgentTask, run_id=run.id)] == [TaskStatus.DONE]
+
+
+def test_rejecting_a_hypothesis_drops_its_queued_work(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """A queued task is claimed without re-reading its hypothesis, so it must be dropped here."""
+    memory = SQLiteMemory(tmp_path / "m.db")
+    run = _running_run(memory)
+    run.status = RunStatus.PAUSED  # steerable, and nothing is executing
+    memory.put(run)
+    h = steering.add_hypothesis(memory, run.id, summary="A hypothesis to reject")
+    other = steering.add_hypothesis(memory, run.id, summary="A hypothesis to keep")
+    queue = TaskQueue(memory, run.id)
+    queue.enqueue(AgentName.RANKING, {"a_id": h.id, "b_id": other.id, "format": "single_turn"})
+    queue.enqueue(
+        AgentName.RANKING, {"a_id": other.id, "b_id": "hyp_OTHER", "format": "single_turn"}
+    )
+
+    control = steering.mark(memory, h.id, ScientistMark.REJECTED)
+
+    assert "queued task(s) dropped" in (control.outcome or "")
+    surviving = {
+        t.id: t for t in memory.list(AgentTask, run_id=run.id) if t.status == TaskStatus.QUEUED
+    }
+    for task in surviving.values():
+        assert h.id not in {str(task.payload.get(k)) for k in ("hypothesis_id", "a_id", "b_id")}
+    # The other hypothesis keeps its own review and its unrelated match.
+    assert len(surviving) == 2
+
+
+def test_a_review_on_a_finished_run_says_nothing_will_read_it(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    memory = SQLiteMemory(tmp_path / "m.db")
+    run = _running_run(memory)
+    h = steering.add_hypothesis(memory, run.id, summary="A hypothesis")
+    assert steering.informs_a_later_meta_review(memory, run.id) is True
+    run = memory.get(Run, run.id)
+    run.status = RunStatus.COMPLETED
+    memory.put(run)
+    assert steering.informs_a_later_meta_review(memory, run.id) is False
+    # An unsafe verdict still takes effect on a finished run: the writer applies it.
+    _, control = steering.add_review(memory, h.id, ReviewVerdict.UNSAFE, critique="unsafe")
+    assert control is not None and control.handled_at is not None
+    assert memory.get(Hypothesis, h.id).status == HypothesisStatus.WITHHELD

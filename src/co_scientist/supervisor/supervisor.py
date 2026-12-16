@@ -311,17 +311,24 @@ class Supervisor:
         state.run.usage = state.budget.snapshot()
         self.memory.put(state.run)
 
-    def _apply_controls(self, state: _RunState, starting: bool = False) -> bool:
+    def _apply_controls(
+        self, state: _RunState, starting: bool = False, finishing: bool = False
+    ) -> bool:
         """Apply the scientist's pending requests in order. True when one asks to pause.
 
         A pause requested while no process was executing the run is stale, so it is dropped
-        when the run starts; marks and reviews made meanwhile still apply.
+        when the run starts; marks and reviews made meanwhile still apply. `finishing` is the
+        same for the other end: the run is ending, so a pause can no longer happen, but a mark
+        or a review still applies and must not be left pending on a run that never executes
+        again.
         """
         pause = False
         for control in pending_controls(self.memory, state.run.id):
             if control.action == ControlAction.PAUSE:
                 if starting:
                     outcome = "ignored: the run was not executing when it was requested"
+                elif finishing:
+                    outcome = "ignored: the run finished before the pause took effect"
                 else:
                     pause = True
                     outcome = "pausing after in-flight tasks finish"
@@ -803,7 +810,13 @@ class Supervisor:
     async def _finish(
         self, state: _RunState, status: RunStatus, reason: StopReason, message: str
     ) -> None:
+        # The run is still RUNNING here, so the scientist can write a control that the writer
+        # sees as safe to defer. Controls are drained before the overview, so an unsafe review
+        # withholds its hypothesis first, and again afterwards because the overview call takes
+        # long enough for another to arrive. Neither drain can pause a run that is ending.
+        self._apply_controls(state, finishing=True)
         await self._write_overview(state)
+        self._apply_controls(state, finishing=True)
         state.run.transition(status, message)
         state.run.stop_reason = reason
         self.memory.put(state.run)

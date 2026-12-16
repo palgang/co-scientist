@@ -123,6 +123,18 @@ or `completed`.
 | critique | str | |
 | source_ids | list[str] | Evidence used |
 
+An unsafe verdict is the authority, not the hypothesis status it causes. The status is set by a
+`RunControl` the supervisor applies between loop passes, so for a moment a hypothesis with an
+unsafe review is still `ranked`. Everything that could publish one — the meta-review's feedback
+and overview, and the export — reads the reviews as well as the status, so that window cannot
+leak (FR-021). Because prose cannot be filtered by id, the export drops whole any meta-review
+written before the most recent withholding.
+
+Applying a rejection or a withholding also drops that hypothesis's queued tasks: a queued task is
+claimed without re-reading its hypothesis, so otherwise a removed hypothesis would keep buying
+model calls whose results are discarded. A task already running is not stopped; its result is
+discarded when it returns.
+
 ## TournamentMatch
 
 | Field | Type | Notes |
@@ -168,6 +180,13 @@ another, so a change to a record the supervisor also writes (a hypothesis's stat
 recorded here instead of being written directly. The supervisor applies pending controls in order
 at the top of its loop, within about a second, and stamps each `handled_at` with its `outcome`.
 A run that is not executing applies them immediately, and drops a stale pause when it next starts.
+
+A control must never be left pending on a run that will not execute again, and the two ends of
+the run are where that can happen. The writer re-reads the run after storing a control and
+applies it itself if the run finished meanwhile; the run drains pending controls as part of
+finishing, before and after it writes its overview, because until it transitions it still looks
+executable to the writer. A pause closed by either path records that it was ignored, since a
+finished run cannot pause.
 
 | Field | Type | Notes |
 |---|---|---|

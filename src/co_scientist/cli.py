@@ -697,9 +697,22 @@ def review_add(
         fail(str(exc))
     if control is None:
         if state.json_output:
-            emit(review)
+            emit(
+                {
+                    **review.model_dump(mode="json"),
+                    "informs_a_later_meta_review": steering.informs_a_later_meta_review(
+                        ws.memory, review.run_id
+                    ),
+                }
+            )
         else:
-            console.print(f"{review.id}: recorded; it informs the next meta-review")
+            if steering.informs_a_later_meta_review(ws.memory, review.run_id):
+                console.print(f"{review.id}: recorded; it informs the next meta-review")
+            else:
+                console.print(
+                    f"{review.id}: recorded on the hypothesis. This run has finished, so no "
+                    "further meta-review will read it."
+                )
         return
     if not state.json_output:
         console.print(f"{review.id}: recorded")
