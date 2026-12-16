@@ -17,6 +17,7 @@ from co_scientist.models.model_config import (
     ModelSettings,
     Pricing,
     ProviderName,
+    SimilarityMethod,
     StructuredOutputMode,
     ThinkingControl,
 )
@@ -74,6 +75,7 @@ class AppConfig(BaseModel):
     default_model: str | None
     agent_models: dict[AgentName, AgentModelAssignment] = Field(default_factory=dict)
     embedding_model: str | None = None
+    similarity: SimilarityMethod = SimilarityMethod.AUTO
     literature: LiteratureSettings = Field(default_factory=LiteratureSettings)
 
     def model_for(self, agent: AgentName) -> str:
@@ -174,6 +176,14 @@ def parse_config(data: dict[str, Any], source: str) -> AppConfig:
     agents = dict(data.get("agents", {}))
     default = agents.pop("default", None)
     embedding = agents.pop("embedding", None)
+    raw_similarity = agents.pop("similarity", SimilarityMethod.AUTO.value)
+    try:
+        similarity = SimilarityMethod(raw_similarity)
+    except ValueError as exc:
+        valid = ", ".join(m.value for m in SimilarityMethod)
+        raise ConfigError(
+            f"{source}: agents.similarity {raw_similarity!r} is not a method; valid: {valid}"
+        ) from exc
     assignments: dict[AgentName, AgentModelAssignment] = {}
     for agent_key, raw in agents.items():
         try:
@@ -212,6 +222,7 @@ def parse_config(data: dict[str, Any], source: str) -> AppConfig:
         default_model=default,
         agent_models=assignments,
         embedding_model=embedding,
+        similarity=similarity,
         literature=literature,
     )
     validate_config(config)
@@ -244,6 +255,11 @@ def validate_config(config: AppConfig) -> None:
             raise ConfigError(
                 f'{src}: agents.embedding must name a profile with kind = "embedding"'
             )
+    if config.similarity == SimilarityMethod.EMBEDDINGS and config.embedding_model is None:
+        raise ConfigError(
+            f'{src}: agents.similarity = "embeddings" needs agents.embedding to name an '
+            "embedding profile"
+        )
 
 
 def apply_overrides(

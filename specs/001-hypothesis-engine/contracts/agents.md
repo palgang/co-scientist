@@ -27,7 +27,7 @@ attempt. Each hypothesis-producing output MUST fill `Provenance`.
 | all | structured output | prompted JSON + validation + one repair attempt |
 | Generation, Reflection (full/deep) | literature tool use | client-side tool loop over `LiteratureSource`; with no tool calling, retrieve-then-generate |
 | Ranking (debate) | multi-turn context ≥ 32k tokens | single-turn comparison, recorded as such |
-| Proximity | embeddings (optional) | model-judged similarity, then TF-IDF |
+| Proximity | embeddings (optional) | TF-IDF; `agents.similarity = "model_judged"` scores pairs with the agent's own model instead, falling back to TF-IDF for a large pool or a failed answer |
 
 ## ModelProvider
 

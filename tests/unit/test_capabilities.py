@@ -1,8 +1,9 @@
 import pytest
 
-from co_scientist.config import parse_config
+from co_scientist.config import ConfigError, parse_config
 from co_scientist.models.base import AgentName
 from co_scientist.models.goal import ResearchGoal
+from co_scientist.models.model_config import SimilarityMethod
 from co_scientist.models.run import Budget
 from co_scientist.providers.registry import (
     CapabilityError,
@@ -75,3 +76,56 @@ def test_tiny_context_refuses() -> None:
 def test_literature_none_is_allowed() -> None:
     plans = check_capabilities(config_for({"l": LOCAL_TOOLS}, {"default": "l"}, {"source": "none"}))
     assert plans[AgentName.GENERATION].literature == LiteratureMode.NONE
+
+
+EMBEDDER = {
+    "provider": "openai_compatible",
+    "model": "nomic-embed-text",
+    "kind": "embedding",
+    "base_url": "http://h/v1",
+}
+
+
+def test_auto_prefers_embeddings_when_one_is_configured() -> None:
+    plans = check_capabilities(
+        config_for({"c": CLAUDE, "e": EMBEDDER}, {"default": "c", "embedding": "e"})
+    )
+    proximity = plans[AgentName.PROXIMITY]
+    assert proximity.similarity == SimilarityMethod.EMBEDDINGS
+    assert "embeddings from 'e'" in "; ".join(proximity.notes)
+
+
+def test_auto_without_an_embedding_profile_costs_no_model_calls() -> None:
+    """`auto` must never start spending model calls on similarity by itself."""
+    plans = check_capabilities(config_for({"c": CLAUDE}, {"default": "c"}))
+    assert plans[AgentName.PROXIMITY].similarity == SimilarityMethod.TF_IDF
+
+
+def test_model_judged_is_chosen_by_name_and_says_what_it_costs() -> None:
+    plans = check_capabilities(
+        config_for({"c": CLAUDE}, {"default": "c", "similarity": "model_judged"})
+    )
+    proximity = plans[AgentName.PROXIMITY]
+    assert proximity.similarity == SimilarityMethod.MODEL_JUDGED
+    assert "one extra model call per clustering" in "; ".join(proximity.notes)
+
+
+def test_model_judged_beats_a_configured_embedding_profile() -> None:
+    """An explicit choice is not overridden by the presence of an embedding profile."""
+    plans = check_capabilities(
+        config_for(
+            {"c": CLAUDE, "e": EMBEDDER},
+            {"default": "c", "embedding": "e", "similarity": "model_judged"},
+        )
+    )
+    assert plans[AgentName.PROXIMITY].similarity == SimilarityMethod.MODEL_JUDGED
+
+
+def test_embeddings_by_name_without_a_profile_is_refused() -> None:
+    with pytest.raises(ConfigError, match="agents.embedding"):
+        config_for({"c": CLAUDE}, {"default": "c", "similarity": "embeddings"})
+
+
+def test_an_unknown_similarity_method_is_refused() -> None:
+    with pytest.raises(ConfigError, match="is not a method"):
+        config_for({"c": CLAUDE}, {"default": "c", "similarity": "vibes"})

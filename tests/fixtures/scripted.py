@@ -119,6 +119,13 @@ class ScriptedScientist:
                 )
             )
         if agent == "proximity":
+            pairs = re.findall(r"^(\d+): \[\d+\] vs \[\d+\]", system, flags=re.M)
+            if pairs:
+                # The model-judged similarity backend: every pair is scored, and the scores are
+                # kept apart so that nothing is clustered or flagged as a duplicate.
+                return Reply(
+                    json.dumps({"scores": [{"pair": int(k), "score": 0.2} for k in pairs]})
+                )
             groups = len(re.findall(r"^Group \d+:", system, flags=re.M))
             labels = [{"group": g, "label": f"Direction {g}"} for g in range(groups)]
             return Reply(json.dumps({"labels": labels}))

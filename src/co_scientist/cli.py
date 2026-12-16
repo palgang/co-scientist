@@ -138,6 +138,7 @@ def _agent_table(config: AppConfig) -> list[dict[str, Any]]:
                 "settings": settings.model_dump(exclude_none=True),
                 "structured_output": plan.structured.value,
                 "literature": plan.literature.value,
+                "similarity": plan.similarity.value if plan.similarity else None,
                 "notes": plan.notes,
                 "problems": plan.problems,
             }
@@ -160,6 +161,7 @@ def models_list() -> None:
                 },
                 "agents": rows,
                 "embedding_model": ws.config.embedding_model,
+                "similarity": ws.config.similarity.value,
                 "literature": ws.config.literature.model_dump(mode="json"),
             }
         )
@@ -518,6 +520,13 @@ def status_cmd(
                     "total": len(calls),
                     "failed": sum(1 for c in calls if c.error),
                     "unknown_cost": run.usage.cost_unknown_calls,
+                    # Per agent, so that where the calls went is visible: an agent configured to
+                    # judge similarity with its model, for one, costs more calls than it looks.
+                    "by_agent": {
+                        agent.value: n
+                        for agent in AgentName
+                        if (n := sum(1 for c in calls if c.agent == agent))
+                    },
                 },
             }
         )

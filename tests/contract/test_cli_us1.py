@@ -72,12 +72,23 @@ def test_models_list(tmp_path: Path) -> None:
     config = tmp_path / "co-scientist.toml"
     config.write_text(MIXED_CONFIG)
     data = parse(invoke(tmp_path, "models", "list", config=config))
-    assert set(data) == {"source", "profiles", "agents", "embedding_model", "literature"}
+    assert set(data) == {
+        "source",
+        "profiles",
+        "agents",
+        "embedding_model",
+        "similarity",
+        "literature",
+    }
     agents = {row["agent"]: row for row in data["agents"]}
     assert agents["generation"]["profile"] == "opus"
     assert agents["ranking"]["profile"] == "local"
     assert agents["ranking"]["structured_output"] == "json_mode"
     assert agents["generation"]["literature"] == "builtin"
+    # With no embedding profile, `auto` resolves to TF-IDF and costs no model calls.
+    assert data["similarity"] == "auto"
+    assert agents["proximity"]["similarity"] == "tf_idf"
+    assert agents["generation"]["similarity"] is None
     assert data["profiles"]["local"]["base_url"] == "http://gpu.internal:8000/v1"
     # Only the name of the environment variable is shown, never a credential value.
     assert '"api_key"' not in json.dumps(data)
