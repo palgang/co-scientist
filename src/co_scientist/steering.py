@@ -20,7 +20,7 @@ from co_scientist.models.hypothesis import (
 )
 from co_scientist.models.review import Review, Reviewer, ReviewKind, ReviewVerdict
 from co_scientist.models.run import Run, RunStatus
-from co_scientist.models.telemetry import AgentTask, TaskStatus
+from co_scientist.models.telemetry import TaskStatus
 from co_scientist.supervisor.task_queue import TaskQueue
 
 # A scientist's hypothesis is reviewed before anything else in the queue.
@@ -44,11 +44,6 @@ def _steerable(memory: ContextMemory, run_id: str) -> Run:
     return run
 
 
-def _ended(memory: ContextMemory, run_id: str) -> bool:
-    """Has the run reached a status from which it will never execute again?"""
-    return memory.get(Run, run_id).status in TERMINAL
-
-
 def _apply_now(memory: ContextMemory, control: RunControl) -> RunControl:
     control.outcome = apply_control(memory, control)
     control.handled_at = utcnow()
@@ -59,19 +54,17 @@ def _apply_now(memory: ContextMemory, control: RunControl) -> RunControl:
 def _defer_or_apply(memory: ContextMemory, run: Run, control: RunControl) -> RunControl:
     """Hand the change to an executing supervisor, or apply it now.
 
-    The run can finish between the status check and the write, and a finished run never
-    executes again, so the control is re-checked afterwards and applied here if the run ended
-    meanwhile. Without that an unsafe review could leave its hypothesis in the rankings.
+    Reading the run's status and acting on it is one transaction. A finished run never executes
+    again, so a control stored just after the run ended would never be applied by anyone; the
+    transaction is what rules that out, rather than a re-check that only narrows the window.
+    The supervisor's own finalization takes the same lock, so exactly one of the two happens
+    first and the other sees it.
     """
-    if run.status != RunStatus.RUNNING:
-        return _apply_now(memory, control)
-    memory.put(control)
-    if _ended(memory, run.id):
-        fresh = memory.get(RunControl, control.id)
-        if fresh.handled_at is None:
-            return _apply_now(memory, fresh)
-        return fresh
-    return control
+    with memory.transaction():
+        if memory.get(Run, run.id).status != RunStatus.RUNNING:
+            return _apply_now(memory, control)
+        memory.put(control)
+        return control
 
 
 def add_hypothesis(
@@ -85,9 +78,8 @@ def add_hypothesis(
     """Add the scientist's own hypothesis. It is reviewed like any other, then competes."""
     if not summary.strip():
         raise SteeringError("a hypothesis needs a summary")
-    run = _steerable(memory, run_id)
     h = Hypothesis(
-        run_id=run.id,
+        run_id=run_id,
         title=title.strip(),
         summary=summary.strip(),
         rationale=rationale.strip(),
@@ -95,34 +87,16 @@ def add_hypothesis(
         author=HypothesisAuthor.SCIENTIST,
         provenance=Provenance(method="scientist"),
     )
-    memory.put(h)
-    task = TaskQueue(memory, run.id).enqueue(
-        AgentName.REFLECTION,
-        {"hypothesis_id": h.id, "kind": ReviewKind.INITIAL.value},
-        priority=SCIENTIST_PRIORITY,
-    )
-    if _ended(memory, run.id):
-        # The run finished between the status check and these two writes. A finished run never
-        # executes again, so nothing would ever review or rank this hypothesis. Close both
-        # records rather than leave a queued task and a hypothesis that cannot compete.
-        #
-        # The supervisor may also have claimed and finished the task inside that same window,
-        # so both records are read back: finished work is never overwritten, and the hypothesis
-        # is only closed while it is still untouched.
-        fresh_task = memory.get(AgentTask, task.id)
-        fresh_h = memory.get(Hypothesis, h.id)
-        if fresh_task.status != TaskStatus.QUEUED or fresh_h.status != HypothesisStatus.NEW:
-            return fresh_h
-        reason = "the run finished before the hypothesis could be reviewed"
-        fresh_task.status = TaskStatus.FAILED
-        fresh_task.error = reason
-        fresh_task.finished_at = utcnow()
-        memory.put(fresh_task)
-        fresh_h.transition(HypothesisStatus.REJECTED, reason)
-        memory.put(fresh_h)
-        raise SteeringError(
-            f"run {run.id} finished while the hypothesis was being added, so it was not "
-            "reviewed; start a new run to pursue it"
+    # The status check and both writes are one transaction. Otherwise the run can finish in
+    # between and the hypothesis is stranded: a finished run never executes again, so nothing
+    # would ever review or rank it, and its reflection task would sit in the queue for good.
+    with memory.transaction():
+        run = _steerable(memory, run_id)
+        memory.put(h)
+        TaskQueue(memory, run.id).enqueue(
+            AgentName.REFLECTION,
+            {"hypothesis_id": h.id, "kind": ReviewKind.INITIAL.value},
+            priority=SCIENTIST_PRIORITY,
         )
     return h
 
@@ -196,21 +170,15 @@ def mark(memory: ContextMemory, hypothesis_id: str, value: ScientistMark) -> Run
 
 def request_pause(memory: ContextMemory, run_id: str) -> RunControl:
     """Ask an executing run to pause once its in-flight tasks finish."""
-    run = memory.get(Run, run_id)
-    if run.status != RunStatus.RUNNING:
-        raise SteeringError(f"run {run.id} is {run.status.value}; only a running run can pause")
-    control = RunControl(run_id=run.id, action=ControlAction.PAUSE)
-    memory.put(control)
-    if _ended(memory, run.id):
-        # The run finished between the status check and the write. Nothing will read the
-        # control now, so close it here instead of reporting a pause that never happens.
-        fresh = memory.get(RunControl, control.id)
-        if fresh.handled_at is None:
-            fresh.outcome = "ignored: the run finished before the pause took effect"
-            fresh.handled_at = utcnow()
-            memory.put(fresh)
-        return fresh
-    return control
+    with memory.transaction():
+        run = memory.get(Run, run_id)
+        if run.status != RunStatus.RUNNING:
+            raise SteeringError(
+                f"run {run.id} is {run.status.value}; only a running run can pause"
+            )
+        control = RunControl(run_id=run.id, action=ControlAction.PAUSE)
+        memory.put(control)
+        return control
 
 
 def pending_controls(memory: ContextMemory, run_id: str) -> list[RunControl]:

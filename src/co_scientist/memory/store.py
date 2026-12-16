@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from typing import Protocol, TypeVar
 
 from co_scientist.models.base import Record
@@ -25,6 +26,14 @@ class ContextMemory(Protocol):
 
     def list(self, cls: type[R], run_id: str | None = None) -> list[R]:
         """Return all records of a kind, oldest first, optionally for one run."""
+
+    def transaction(self) -> AbstractContextManager[None]:
+        """Run the block as one atomic write, serialised against other processes.
+
+        The scientist steers a run from a second process, so a check followed by a write is not
+        enough on its own: the run can finish in between. Both sides wrap such a sequence in a
+        transaction, which is what makes the handoff safe rather than merely narrow.
+        """
 
     def close(self) -> None:
         """Release resources."""

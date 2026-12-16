@@ -1,16 +1,20 @@
-"""The steering writes race with a supervisor that may finish at any moment (US3).
+"""The two-process handoff between a scientist steering a run and the run itself (US3).
 
-Each test makes the run finish inside the write that the steering call is in the middle of,
-which is exactly the window the status check cannot cover.
+A run executes in one process while the scientist steers it from another, so a check followed
+by a write cannot be made safe by checking again: the window only gets smaller. Both sides take
+the workspace's write lock for the sequence instead, and these tests pin that down.
 """
 
 from __future__ import annotations
+
+import threading
+import time
 
 import pytest
 
 from co_scientist import steering
 from co_scientist.memory.sqlite_store import SQLiteMemory
-from co_scientist.models.base import AgentName, Record
+from co_scientist.models.base import AgentName
 from co_scientist.models.control import RunControl
 from co_scientist.models.goal import ResearchGoal, SafetyVerdict
 from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus, ScientistMark
@@ -21,12 +25,12 @@ from co_scientist.steering import SteeringError
 from co_scientist.supervisor.task_queue import TaskQueue
 
 
-def _running_run(memory: SQLiteMemory) -> Run:
+def _running_run(memory: SQLiteMemory, status: RunStatus = RunStatus.RUNNING) -> Run:
     goal = ResearchGoal(text="Explain X", safety_verdict=SafetyVerdict.ALLOWED)
     memory.put(goal)
     run = Run(
         goal_id=goal.id,
-        status=RunStatus.RUNNING,
+        status=status,
         config=RunConfiguration(
             goal_id=goal.id, budget=Budget(max_iterations=1), default_model="opus"
         ),
@@ -35,95 +39,93 @@ def _running_run(memory: SQLiteMemory) -> Run:
     return run
 
 
-def _finish_on(memory: SQLiteMemory, run: Run, kind: type[Record]) -> None:
-    """Complete the run the moment a record of `kind` is written, as a supervisor would."""
-    original = memory.put
+def test_a_transaction_serialises_writers_across_connections(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Two handles on one workspace are two processes, as the CLI and a run are."""
+    db = tmp_path / "m.db"
+    writer = SQLiteMemory(db)
+    other = SQLiteMemory(db)
+    run = _running_run(writer)
+    order: list[str] = []
 
-    def put(record: Record) -> None:
-        original(record)
-        if isinstance(record, kind) and memory.get(Run, run.id).status == RunStatus.RUNNING:
-            fresh = memory.get(Run, run.id)
-            fresh.status = RunStatus.COMPLETED
-            original(fresh)
+    def complete_the_run() -> None:
+        # Blocks until the transaction below commits, which is the guarantee being tested.
+        fresh = other.get(Run, run.id)
+        fresh.status = RunStatus.COMPLETED
+        other.put(fresh)
+        order.append("completed")
 
-    memory.put = put  # type: ignore[method-assign]
+    with writer.transaction():
+        assert writer.get(Run, run.id).status == RunStatus.RUNNING
+        thread = threading.Thread(target=complete_the_run)
+        thread.start()
+        time.sleep(0.2)
+        assert order == [], "the other process wrote inside the transaction"
+        control = RunControl(run_id=run.id, action=steering.ControlAction.PAUSE)
+        writer.put(control)
+        order.append("control")
+    thread.join(timeout=10)
+
+    assert order == ["control", "completed"]
+    writer.close()
+    other.close()
 
 
-def test_a_hypothesis_added_as_the_run_ends_is_not_left_queued(tmp_path) -> None:  # type: ignore[no-untyped-def]
+def test_a_hypothesis_is_not_added_to_a_finished_run(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """A finished run never executes again, so nothing would review or rank it."""
     memory = SQLiteMemory(tmp_path / "m.db")
-    run = _running_run(memory)
-    _finish_on(memory, run, Hypothesis)
+    run = _running_run(memory, RunStatus.COMPLETED)
 
     with pytest.raises(SteeringError) as info:
         steering.add_hypothesis(memory, run.id, summary="A late hypothesis")
-    assert "finished while the hypothesis was being added" in str(info.value)
+    assert "completed" in str(info.value)
 
-    hyps = memory.list(Hypothesis, run_id=run.id)
-    assert [h.status for h in hyps] == [HypothesisStatus.REJECTED]
-    # A task left queued on a finished run would never run and would muddy the task counts.
-    assert [t.status for t in memory.list(AgentTask, run_id=run.id)] == [TaskStatus.FAILED]
+    # The check and the writes are one transaction, so a refusal leaves nothing behind.
+    assert memory.list(Hypothesis, run_id=run.id) == []
+    assert memory.list(AgentTask, run_id=run.id) == []
 
 
-def test_a_pause_requested_as_the_run_ends_is_closed_not_left_pending(tmp_path) -> None:  # type: ignore[no-untyped-def]
+def test_a_pause_is_refused_on_a_finished_run(tmp_path) -> None:  # type: ignore[no-untyped-def]
     memory = SQLiteMemory(tmp_path / "m.db")
-    run = _running_run(memory)
-    _finish_on(memory, run, RunControl)
+    run = _running_run(memory, RunStatus.COMPLETED)
 
-    control = steering.request_pause(memory, run.id)
-
-    assert control.handled_at is not None
-    assert "ignored" in (control.outcome or "")
-    assert steering.pending_controls(memory, run.id) == []
+    with pytest.raises(SteeringError) as info:
+        steering.request_pause(memory, run.id)
+    assert "only a running run can pause" in str(info.value)
+    assert memory.list(RunControl, run_id=run.id) == []
 
 
-def test_an_unsafe_review_written_as_the_run_ends_still_withholds(tmp_path) -> None:  # type: ignore[no-untyped-def]
+def test_an_unsafe_review_on_a_finished_run_is_applied_by_the_writer(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Withholding cannot wait for a run that will not execute again (FR-021)."""
     memory = SQLiteMemory(tmp_path / "m.db")
-    run = _running_run(memory)
+    run = _running_run(memory, RunStatus.PAUSED)
     h = steering.add_hypothesis(memory, run.id, summary="Possibly unsafe")
-    _finish_on(memory, run, RunControl)
+    run = memory.get(Run, run.id)
+    run.status = RunStatus.COMPLETED
+    memory.put(run)
 
     _, control = steering.add_review(memory, h.id, ReviewVerdict.UNSAFE, critique="unsafe")
 
     assert control is not None and control.handled_at is not None
     assert memory.get(Hypothesis, h.id).status == HypothesisStatus.WITHHELD
+    assert steering.pending_controls(memory, run.id) == []
 
 
-def test_a_hypothesis_reviewed_inside_the_race_window_is_not_clobbered(tmp_path) -> None:  # type: ignore[no-untyped-def]
-    """The supervisor can claim and finish the review before the run-ended check runs."""
+def test_a_control_for_an_executing_run_is_left_for_the_supervisor(tmp_path) -> None:  # type: ignore[no-untyped-def]
     memory = SQLiteMemory(tmp_path / "m.db")
     run = _running_run(memory)
-    original = memory.put
+    h = steering.add_hypothesis(memory, run.id, summary="A hypothesis")
 
-    def put(record: Record) -> None:
-        original(record)
-        if isinstance(record, AgentTask) and record.status == TaskStatus.QUEUED:
-            # The supervisor finishes the review, ranks the hypothesis, then the run ends.
-            done = memory.get(AgentTask, record.id)
-            done.status = TaskStatus.DONE
-            original(done)
-            h = memory.get(Hypothesis, str(record.payload["hypothesis_id"]))
-            h.transition(HypothesisStatus.REVIEWED, "reviewed")
-            h.transition(HypothesisStatus.RANKED, "entered the tournament")
-            h.elo = 1200.0
-            original(h)
-            fresh = memory.get(Run, run.id)
-            fresh.status = RunStatus.COMPLETED
-            original(fresh)
+    control = steering.mark(memory, h.id, ScientistMark.PREFERRED)
 
-    memory.put = put  # type: ignore[method-assign]
-    h = steering.add_hypothesis(memory, run.id, summary="A hypothesis that gets reviewed in time")
-
-    assert h.status == HypothesisStatus.RANKED
-    assert memory.get(Hypothesis, h.id).status == HypothesisStatus.RANKED
-    assert [t.status for t in memory.list(AgentTask, run_id=run.id)] == [TaskStatus.DONE]
+    assert control.handled_at is None
+    assert [c.id for c in steering.pending_controls(memory, run.id)] == [control.id]
+    assert memory.get(Hypothesis, h.id).scientist_mark == ScientistMark.NONE
 
 
 def test_rejecting_a_hypothesis_drops_its_queued_work(tmp_path) -> None:  # type: ignore[no-untyped-def]
     """A queued task is claimed without re-reading its hypothesis, so it must be dropped here."""
     memory = SQLiteMemory(tmp_path / "m.db")
-    run = _running_run(memory)
-    run.status = RunStatus.PAUSED  # steerable, and nothing is executing
-    memory.put(run)
+    run = _running_run(memory, RunStatus.PAUSED)  # steerable, and nothing is executing
     h = steering.add_hypothesis(memory, run.id, summary="A hypothesis to reject")
     other = steering.add_hypothesis(memory, run.id, summary="A hypothesis to keep")
     queue = TaskQueue(memory, run.id)
@@ -135,25 +137,18 @@ def test_rejecting_a_hypothesis_drops_its_queued_work(tmp_path) -> None:  # type
     control = steering.mark(memory, h.id, ScientistMark.REJECTED)
 
     assert "queued task(s) dropped" in (control.outcome or "")
-    surviving = {
-        t.id: t for t in memory.list(AgentTask, run_id=run.id) if t.status == TaskStatus.QUEUED
-    }
-    for task in surviving.values():
+    surviving = [
+        t for t in memory.list(AgentTask, run_id=run.id) if t.status == TaskStatus.QUEUED
+    ]
+    for task in surviving:
         assert h.id not in {str(task.payload.get(k)) for k in ("hypothesis_id", "a_id", "b_id")}
-    # The other hypothesis keeps its own review and its unrelated match.
     assert len(surviving) == 2
 
 
 def test_a_review_on_a_finished_run_says_nothing_will_read_it(tmp_path) -> None:  # type: ignore[no-untyped-def]
     memory = SQLiteMemory(tmp_path / "m.db")
     run = _running_run(memory)
-    h = steering.add_hypothesis(memory, run.id, summary="A hypothesis")
     assert steering.informs_a_later_meta_review(memory, run.id) is True
-    run = memory.get(Run, run.id)
     run.status = RunStatus.COMPLETED
     memory.put(run)
     assert steering.informs_a_later_meta_review(memory, run.id) is False
-    # An unsafe verdict still takes effect on a finished run: the writer applies it.
-    _, control = steering.add_review(memory, h.id, ReviewVerdict.UNSAFE, critique="unsafe")
-    assert control is not None and control.handled_at is not None
-    assert memory.get(Hypothesis, h.id).status == HypothesisStatus.WITHHELD

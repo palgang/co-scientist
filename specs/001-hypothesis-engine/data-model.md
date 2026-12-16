@@ -185,12 +185,21 @@ recorded here instead of being written directly. The supervisor applies pending 
 at the top of its loop, within about a second, and stamps each `handled_at` with its `outcome`.
 A run that is not executing applies them immediately, and drops a stale pause when it next starts.
 
-A control must never be left pending on a run that will not execute again, and the two ends of
-the run are where that can happen. The writer re-reads the run after storing a control and
-applies it itself if the run finished meanwhile; the run drains pending controls as part of
-finishing, before and after it writes its overview, because until it transitions it still looks
-executable to the writer. A pause closed by either path records that it was ignored, since a
-finished run cannot pause.
+A control must never be left pending on a run that will not execute again. Two processes share
+one SQLite workspace, so reading the run's status and acting on that reading is not safe on its
+own: the run can finish in between, and checking a second time only makes the window smaller.
+Both sides therefore take the workspace's write lock for the sequence (`BEGIN IMMEDIATE`, via
+`ContextMemory.transaction`). The scientist's writer decides and writes inside one transaction;
+the run drains pending controls and transitions to its terminal status inside another. Exactly
+one of the two commits first, and the other sees the result: either the drain applies the
+control, or the writer finds a finished run and applies it itself. A pause closed by either path
+records that it was ignored, since a finished run cannot pause. Adding a hypothesis is the same
+sequence — check, write the hypothesis, queue its review — and takes the same lock, so a
+hypothesis is never stranded on a run that has ended.
+
+The overview is written outside that lock, because it calls a model and a transaction must not
+be held across network I/O; an unsafe review is applied before it starts, and the export is the
+second line of defence for anything written in between.
 
 | Field | Type | Notes |
 |---|---|---|

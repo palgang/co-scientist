@@ -811,15 +811,19 @@ class Supervisor:
         self, state: _RunState, status: RunStatus, reason: StopReason, message: str
     ) -> None:
         # The run is still RUNNING here, so the scientist can write a control that the writer
-        # sees as safe to defer. Controls are drained before the overview, so an unsafe review
-        # withholds its hypothesis first, and again afterwards because the overview call takes
-        # long enough for another to arrive. Neither drain can pause a run that is ending.
+        # sees as safe to defer. The first drain runs before the overview, so an unsafe review
+        # withholds its hypothesis before anything is written about it.
         self._apply_controls(state, finishing=True)
         await self._write_overview(state)
-        self._apply_controls(state, finishing=True)
-        state.run.transition(status, message)
-        state.run.stop_reason = reason
-        self.memory.put(state.run)
+        # The last drain and the terminal transition are one transaction, which is what makes
+        # the handoff safe: a steering process either commits its control first, and this drain
+        # applies it, or finds the run already terminal and applies it itself. Neither drain
+        # can pause a run that is ending.
+        with self.memory.transaction():
+            self._apply_controls(state, finishing=True)
+            state.run.transition(status, message)
+            state.run.stop_reason = reason
+            self.memory.put(state.run)
         self.on_event(f"run {status.value}: {message}")
 
     async def _write_overview(self, state: _RunState) -> None:
