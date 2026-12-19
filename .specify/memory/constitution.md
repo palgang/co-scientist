@@ -101,13 +101,15 @@ Rationale: the hard part of this project is the science loop, not the infrastruc
 
 ## Development Workflow
 
-- All work follows Spec Kit: `/speckit-specify` → (optional `/speckit-clarify`) → `/speckit-plan` →
-  `/speckit-tasks` → (optional `/speckit-analyze`) → `/speckit-implement`. Specs live in
-  `specs/NNN-feature-name/`.
+- All work that changes application behaviour follows Spec Kit: `/speckit-specify` → (optional
+  `/speckit-clarify`) → `/speckit-plan` → `/speckit-tasks` → (optional `/speckit-analyze`) →
+  `/speckit-implement`. Specs live in `specs/NNN-feature-name/`.
 - A plan MUST pass the Constitution Check gate before implementation; violations are either fixed or
   justified in Complexity Tracking.
-- Every change lands through a pull request that links its spec and passes lint, type check and the
-  offline test suite.
+- Every change lands through a pull request that passes lint, type check and the offline test
+  suite. A pull request that changes application behaviour MUST link its spec. A pull request
+  that leaves application behaviour unchanged (CI, tooling, documentation) needs no spec and MUST
+  say so in its description.
 - Reviewers verify constitution compliance, with particular attention to Principles I, II and III.
 
 ## Governance
@@ -120,4 +122,4 @@ Rationale: the hard part of this project is the science loop, not the infrastruc
   adding a principle or materially expanding guidance, PATCH for clarifications.
 - Compliance is reviewed at every plan (Constitution Check) and every pull request review.
 
-**Version**: 1.1.0 | **Ratified**: 2026-12-15 | **Last Amended**: 2026-12-15
+**Version**: 1.1.1 | **Ratified**: 2026-12-15 | **Last Amended**: 2026-12-19
