@@ -41,11 +41,13 @@ go through `/speckit-specify` → `/speckit-clarify` (optional) → `/speckit-pl
 `.claude/skills/`. To change existing behaviour, update the spec first, then the plan and tasks,
 then the code. Each plan passes the constitution's Constitution Check before implementation.
 
-Changes that leave application behaviour unchanged (CI, tooling, documentation) have gone in
-without a spec; say so in the pull request. The constitution itself changes only through
+Changes that leave application behaviour unchanged (CI, tooling, documentation) need no spec;
+the pull request says so instead of linking one. The constitution itself changes only through
 `/speckit-constitution`, in a pull request of its own that states the rationale.
 
 ## Branch names
+
+Every branch follows one of these patterns, in lowercase with words joined by hyphens:
 
 | Kind of work | Pattern | Example |
 |---|---|---|
