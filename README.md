@@ -188,6 +188,8 @@ This repository uses [GitHub Spec Kit](https://github.com/github/spec-kit).
 
 Changes start from the spec: update it, re-plan, regenerate tasks, then implement.
 
-Every pull request must pass the `check` job in CI: lint, format, strict type check and the offline
-test suite. [`docs/development.md`](docs/development.md) has the commands to run them locally and
+Every pull request must pass the `check` job in CI (lint, format, strict type check and the offline
+test suite) and the `gitleaks` secret scan. [`docs/development.md`](docs/development.md) has the commands to run them locally and
 explains how CI is set up.
+[`CONTRIBUTING.md`](CONTRIBUTING.md) describes the contribution process, and
+[`CLAUDE.md`](CLAUDE.md) holds the standing instructions for Claude Code.
