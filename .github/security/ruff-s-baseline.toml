@@ -13,7 +13,8 @@
 # `reason` says why the finding is acceptable for now, or what should be done about it. Every
 # entry needs one. See docs/development.md, "Security checks", before adding an entry.
 #
-# Baseline established on 2026-12-19 with Ruff 0.17.7 (uv.lock): 8 findings.
+# Baseline established on 2026-12-19 with Ruff 0.17.7 (uv.lock): 8 findings. The S314 finding
+# (xml.etree on arXiv responses) was fixed by switching to defusedxml; 7 remain.
 
 # --- S101: assert used for type narrowing -------------------------------------------------
 # `python -O` removes asserts. None of these guards a security boundary: each narrows an
@@ -67,11 +68,3 @@ rule = "S311"
 path = "src/co_scientist/supervisor/supervisor.py"
 source = "self.rng = random.Random(seed)"
 reason = "False positive: seeded run RNG for reproducible pairing, not a security use. Proposed narrow exception: `# noqa: S311` on this line."
-
-# --- S314: xml.etree parsing of network data ----------------------------------------------
-
-[[finding]]
-rule = "S314"
-path = "src/co_scientist/literature/scholarly_api.py"
-source = "root = ET.fromstring(response.text)"
-reason = "Needs a decision. Parses arXiv API responses fetched over HTTPS. CPython's parser does not fetch external entities, and expat >= 2.4.1 limits entity-expansion attacks, but a hostile or spoofed response is still untrusted input. Recommended fix: parse with defusedxml (a new runtime dependency), then delete this entry."

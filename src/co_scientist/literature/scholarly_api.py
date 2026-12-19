@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import xml.etree.ElementTree as ET
 
 import httpx
+from defusedxml import ElementTree as SafeET
 
 from co_scientist.providers.base import ProviderError, SourceRef
 
@@ -53,7 +53,9 @@ class ScholarlyApiSource:
             ARXIV, params={"search_query": f"all:{query}", "max_results": limit}
         )
         response.raise_for_status()
-        root = ET.fromstring(response.text)
+        # Untrusted network input: defusedxml refuses entity declarations and external
+        # references instead of expanding them (DefusedXmlException, a ValueError).
+        root = SafeET.fromstring(response.text)
         hits: list[SourceRef] = []
         for entry in root.findall("a:entry", _ATOM):
             url = (entry.findtext("a:id", default="", namespaces=_ATOM) or "").strip()
