@@ -268,14 +268,15 @@ still listed in the summary as potential findings requiring review. The baseline
 `# noqa` comment and no Ruff configuration, so `ruff check --select S` still reports them
 everywhere else.
 
-The baseline, established on 2026-12-19 with Ruff 0.17.7, holds eight findings:
+The baseline was established on 2026-12-19 with Ruff 0.17.7 with eight findings. The S314
+finding (`xml.etree` on arXiv responses) was then fixed by parsing them with `defusedxml`,
+which refuses entity declarations and external references. Seven remain:
 
 | Rule | Where | Assessment | Proposed action |
 | --- | --- | --- | --- |
 | S101 `assert` | `literature/__init__.py`, `providers/structured.py`, `providers/tool_loop.py`, `supervisor/supervisor.py` | Type narrowing for mypy, not a security check; each holds by construction. `python -O` would remove them. | Replace each with an explicit `raise`, then delete the entry. |
 | S105 hard-coded password | `models/review.py` (`ReviewVerdict.PASS = "pass"`) | False positive: an enum value, not a credential. | Narrow exception: `# noqa: S105` on that line. |
 | S311 non-cryptographic random | `ranking/pairing.py`, `supervisor/supervisor.py` | False positive: seeded `random.Random` for reproducible tournament pairing (Principle V). Nothing secret is derived from it. | Narrow exception: `# noqa: S311` on each line. |
-| S314 `xml.etree` on untrusted data | `literature/scholarly_api.py` (arXiv API responses) | Needs a decision. CPython's parser does not resolve external entities, and the bundled expat (2.4.1 or later) limits entity-expansion attacks, but the response is still untrusted network input. | Parse with `defusedxml` (a new runtime dependency), then delete the entry. |
 
 None of the proposed changes has been made: they change application code and are left to their
 own pull requests.
