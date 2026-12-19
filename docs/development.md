@@ -88,7 +88,90 @@ one job, `check`.
   request (`ci:` prefix) that updates the SHAs and their tag comments together; before merging it,
   check that each new commit is on the action's default or release branch and that GitHub shows it
   as verified. Dependabot does not update the uv `version` input: bump that by hand, run the local
-  checks with the new uv, and check `uv lock --check`.
+  checks with the new uv, and check `uv lock --check`. Python dependencies are covered under
+  [Dependency maintenance](#dependency-maintenance).
+
+## Dependency maintenance
+
+Dependabot ([`.github/dependabot.yml`](../.github/dependabot.yml)) proposes dependency changes as
+pull requests. Nothing is merged automatically: every Dependabot pull request is reviewed and
+merged by hand, after `check` passes.
+
+It covers two ecosystems, both at the repository root:
+
+- **GitHub Actions** (`github-actions`): the SHA pins in `.github/workflows/`, as described under
+  [Continuous integration](#continuous-integration). Prefix `ci:`.
+- **Python** (`uv`): `pyproject.toml` and `uv.lock`. This includes the runtime `dependencies`, the
+  optional `gemini` extra under `[project.optional-dependencies]`, and the `dev` group under
+  `[dependency-groups]`. Prefixes: `deps:` for runtime and optional dependencies, and
+  `deps-dev:` for the dev group.
+
+Dependabot opens two kinds of pull request, and they follow different rules.
+
+### Security updates
+
+When a dependency in `uv.lock` (direct or transitive) or a pinned action has a published
+advisory with a fixed version, Dependabot raises an alert and opens a security update pull request
+for it. Dependabot security updates are enabled in the repository settings; they need no entry in
+`dependabot.yml`, and the settings there that only apply to version updates don't hold them back
+(this is GitHub's documented behaviour as of December 2026):
+
+- **No cooldown.** A security fix is proposed as soon as it is available, not seven days later.
+- **Not grouped.** Each vulnerable dependency gets its own pull request, even when its fix is a
+  minor or patch release that a version update would group.
+- **Separate limit.** They don't count toward the limit of five open Python version updates;
+  GitHub applies its own fixed limit of ten open security updates.
+- They do use the `deps:` / `deps-dev:` prefixes and the `increase-if-necessary` strategy.
+
+Review and merge these first. If one fails `check`, fix forward in the same pull request or a new
+one, instead of leaving the alert open.
+
+### Version updates
+
+Routine version updates keep dependencies current when nothing is known to be wrong. For Python:
+
+- **Weekly.** Dependabot checks once a week.
+- **Seven-day cooldown.** A release is proposed only once it is at least seven days old, so a
+  broken or compromised release has time to be noticed and pulled first.
+- **Minor and patch updates are grouped.** All of them (runtime, optional and dev) go into one
+  pull request, `python-minor-patch`, which Dependabot keeps up to date until it is merged.
+- **Major updates are separate.** Each major upgrade gets its own pull request. Read the release
+  notes and changelog before merging one; a major upgrade of a provider SDK (`anthropic`, `openai`,
+  `google-genai`) or of `pydantic` can change behaviour that the offline test suite fakes out, so
+  run the relevant `--live` tests by hand too.
+- **At most five open.** Dependabot stops opening Python version updates while five are open,
+  until some are merged or closed.
+- **Direct dependencies only.** Version updates propose new versions of the packages named in
+  `pyproject.toml`. Transitive dependencies in `uv.lock` move when a direct update needs them to,
+  or through a security update. To refresh them all on purpose, run `uv lock --upgrade` in a
+  normal pull request.
+
+**Minimum versions stay put.** The uv entry sets `versioning-strategy: increase-if-necessary`. The
+requirements in `pyproject.toml` are lower bounds (`anthropic>=2.21`), and a new release almost
+always satisfies them, so a typical Python pull request changes only the pinned version in
+`uv.lock`, and the floors that users of the package see stay where they are. Dependabot edits a
+requirement in `pyproject.toml` only when it excludes the new release. Raise a floor by hand, in a
+normal pull request, when the code starts to need a newer version of a dependency.
+
+When a pull request does change `pyproject.toml`, it changes `uv.lock` in the same commit. `check`
+installs with `--locked`, so a pull request whose lock file doesn't match `pyproject.toml` fails.
+
+Dependabot runs its own copy of uv, which can differ from the version pinned in `ci.yml`
+(Dependabot used 0.13.7 when this was set up; CI pins 0.14.0). Both read and write the same lock
+file format (`version = 1`, `revision = 5`) today. If a Dependabot pull request ever rewrites the
+lock file's header or `check` reports a lock mismatch, re-lock locally with the pinned uv
+(`uv lock`) and push the result to the pull request branch.
+
+Dependabot does not update:
+
+- the uv version pinned in `ci.yml` (bump it by hand, as described under
+  [Continuous integration](#continuous-integration));
+- the build backend, `hatchling`, which `[build-system] requires` leaves unpinned and which is not
+  in `uv.lock`;
+- the Python version (`requires-python`, `python-version` in `ci.yml`).
+
+The Claude review workflow fails on Dependabot pull requests because they receive no repository
+secrets (see [Other workflows](#other-workflows)); that is expected and doesn't block merging.
 
 ## Other workflows
 

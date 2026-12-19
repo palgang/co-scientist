@@ -1,7 +1,15 @@
-# Keeps the commit-SHA pins in .github/workflows/ current. Dependabot updates
-# the SHA and the "# vX.Y.Z" comment beside it together. See docs/development.md.
+# Dependabot version updates for this repository. See docs/development.md,
+# "Dependency maintenance", for how these pull requests are reviewed.
+#
+# Everything below configures routine *version* updates. Security updates
+# (Dependabot alerts with a fix available) are separate: they are opened as soon
+# as a fix is published, one pull request per vulnerable dependency, and are
+# not held back by the cooldown, the version-update groups or the
+# open-pull-requests-limit set here. They do use the commit-message prefixes.
 version: 2
 updates:
+  # Keeps the commit-SHA pins in .github/workflows/ current. Dependabot updates
+  # the SHA and the "# vX.Y.Z" comment beside it together.
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -16,3 +24,36 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: ci
+
+  # Python dependencies: pyproject.toml and uv.lock at the repository root.
+  # Covers [project] dependencies, [project.optional-dependencies] (the
+  # `gemini` extra) and [dependency-groups] (the `dev` group). Version updates
+  # cover these direct dependencies; transitive ones in uv.lock move only when a
+  # direct update needs it, or through security updates.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    # Same one-week wait as the actions above, for version updates only.
+    cooldown:
+      default-days: 7
+    # Keep the ">=" lower bounds in pyproject.toml as they are when the new
+    # release already satisfies them, and only move the pin in uv.lock. A
+    # requirement is changed only when it excludes the new release.
+    versioning-strategy: increase-if-necessary
+    # At most five open version-update pull requests from this entry.
+    # Security-update pull requests have their own limit and are not counted.
+    open-pull-requests-limit: 5
+    # One weekly pull request for every minor and patch update, runtime,
+    # optional and dev alike. Major updates match no group,
+    # so each one gets its own pull request for manual review.
+    groups:
+      python-minor-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+    # "deps:" for runtime and optional dependencies, "deps-dev:" for the dev
+    # dependency group.
+    commit-message:
+      prefix: deps
+      prefix-development: deps-dev
