@@ -1,0 +1,115 @@
+# Contributing to Co-Scientist
+
+Thanks for helping. This page covers the process; the exact commands and how CI behaves are in
+[`docs/development.md`](docs/development.md), and the rules every change must follow are in the
+[project constitution](.specify/memory/constitution.md). Where they differ from this page, they
+win.
+
+## Local setup
+
+You need Python 3.12+ and [uv](https://docs.astral.sh/uv/). CI pins a specific uv version
+(see [Continuous integration](docs/development.md#continuous-integration)); a different version
+usually works, but use the pinned one if the lock file or a check behaves differently.
+
+```bash
+git clone https://github.com/palgang/co-scientist.git
+cd co-scientist
+uv sync --locked --all-extras
+```
+
+The test suite needs no API keys and makes no network calls. You only need provider credentials
+to run the CLI against real models (see [`docs/models.md`](docs/models.md)) or the opt-in live
+tests.
+
+## Workflow
+
+1. **Start from an issue or a spec.** Behaviour changes need a specification (see below). Open
+   an issue first for anything larger than a small fix, so the approach can be agreed.
+2. **Branch** from an up-to-date `main` (names below). Never commit directly to `main`.
+3. **Write the failing test first**, then the code that makes it pass.
+4. **Run the local checks** in [`docs/development.md`](docs/development.md#local-checks), the
+   same sequence CI runs.
+5. **Update the docs** that describe what you changed, in the same pull request.
+6. **Open a pull request** using the template, and respond to review.
+
+## Specification-driven development
+
+This repository uses [GitHub Spec Kit](https://github.com/github/spec-kit). Specs live in
+`specs/NNN-feature-name/` with their plan, data model, contracts and `tasks.md`. New features
+go through `/speckit-specify` → `/speckit-clarify` (optional) → `/speckit-plan` →
+`/speckit-tasks` → `/speckit-analyze` (optional) → `/speckit-implement`; the skills are in
+`.claude/skills/`. To change existing behaviour, update the spec first, then the plan and tasks,
+then the code. Each plan passes the constitution's Constitution Check before implementation.
+
+Changes that leave application behaviour unchanged (CI, tooling, documentation) need no spec;
+the pull request says so instead of linking one. The constitution itself changes only through
+`/speckit-constitution`, in a pull request of its own that states the rationale.
+
+## Branch names
+
+Every branch follows one of these patterns, in lowercase with words joined by hyphens:
+
+| Kind of work | Pattern | Example |
+|---|---|---|
+| A Spec Kit feature | `NNN-feature-name`, matching its `specs/` directory | `002-lab-protocols` |
+| Anything else | `<type>/<short-description>` with type `fix`, `docs`, `ci`, `chore` or `refactor` | `fix/arxiv-timeout` |
+| Claude Code sessions | `claude/<topic>`, or the branch the session assigns | `claude/pr-template` |
+
+Dependabot creates its own `dependabot/...` branches.
+
+## Commit messages
+
+- One subject line in the imperative mood, sentence case, no trailing period, about 72
+  characters at most: `Parse arXiv responses with defusedxml`.
+- A body, after a blank line, when the reason is not obvious: what changed and why, wrapped at
+  about 72 characters. Reference issues with `#123`.
+- No conventional-commit prefixes, except those Dependabot uses (`ci:`, `deps:`, `deps-dev:`).
+- Keep `pyproject.toml` and `uv.lock` changes in the same commit.
+
+## Testing expectations
+
+- New behaviour starts with a failing test. Contract tests cover agent interfaces and persisted
+  record schemas; ranking and tournament logic has pure unit tests.
+- Tests run offline and deterministically, using recorded responses, the fake model provider and
+  local stub servers. No real network, unseeded randomness or credentials.
+- Tests marked `live` call real model APIs and are skipped unless you pass `pytest --live`. Run
+  them yourself, with your own credentials, when a change needs them, and say so in the PR.
+- Coverage is reported, not enforced; see [Test coverage](docs/development.md#test-coverage).
+
+## Pull requests
+
+- Keep each pull request focused on one change. Leave unrelated refactoring for its own PR.
+- Fill in the [template](.github/pull_request_template.md). Mark sections that do not apply as
+  N/A; a small change needs only a few lines. Report the results you actually got, separate
+  what you ran locally from what CI will run, and tick only boxes for checks you ran.
+- To merge, `main` requires the `check` and `gitleaks` status checks to pass on a branch that
+  is up to date with `main`. The other security jobs and the Claude review are advisory: a red
+  one does not block merging, but read it first. See
+  [Continuous integration](docs/development.md#continuous-integration) and
+  [Security checks](docs/development.md#security-checks).
+- Changes to `.github/workflows/`, `.github/security/`, `.github/dependabot.yml`, `CODEOWNERS` or
+  `scripts/security_report.py` request a review from the code owner.
+- Pull requests are merged by hand by a maintainer. Auto-merge is not used.
+
+## Security considerations
+
+- Never commit secrets. API keys come from the environment or the provider's credential chain
+  and must not appear in code, logs, test recordings or run records. If one leaks, revoke it
+  first; see [Gitleaks](docs/development.md#gitleaks).
+- Call out, in the PR's risk section, any change to credentials or network access, the database
+  schema or persisted state, safety screening, budget enforcement, GitHub Actions permissions,
+  dependencies, or the constitution.
+- Safety screening of research goals and hypotheses must never become bypassable through a
+  configuration or development flag (constitution, Principle III).
+- Do not post details of a suspected vulnerability in a public issue or pull request. Report
+  it privately as described in [`SECURITY.md`](SECURITY.md).
+
+## Definition of done
+
+A change is done when:
+
+1. its spec and `tasks.md` reflect it, or the PR explains why it needs no spec;
+2. tests were written first, and the full local check sequence passes;
+3. the documentation that describes it is updated;
+4. sensitive changes are flagged in the PR;
+5. the pull request is filled in from real results, and its required checks pass in CI.
