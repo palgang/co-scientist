@@ -9,7 +9,10 @@ uv sync --locked --all-extras
 uv run --locked ruff check .
 uv run --locked ruff format --check .
 uv run --locked mypy
-uv run --locked pytest
+uv run --locked pytest --cov --cov-report=term-missing --cov-report=xml --cov-report=html
+uv run --locked python scripts/coverage_summary.py coverage-reports/coverage.xml
+uv build --clear
+scripts/verify_package.sh dist
 ```
 
 `--locked` makes uv fail when `uv.lock` no longer matches `pyproject.toml`, instead of quietly
@@ -18,6 +21,32 @@ re-resolving. After changing dependencies in `pyproject.toml`, run `uv lock` and
 
 The test suite runs offline. Tests that call real model APIs are marked `live` and skipped unless
 `pytest --live` is given; run those yourself, with your own credentials, when a change needs them.
+
+### Test coverage
+
+`pytest-cov` measures line and branch coverage of `src/co_scientist` only; the settings are under
+`[tool.coverage.*]` in `pyproject.toml`. Plain `uv run --locked pytest` does not measure coverage;
+add `--cov` (and the `--cov-report` options above) to get it. The terminal report lists the
+missing lines and branches of each file, and its `Cover` column combines lines and branches;
+`scripts/coverage_summary.py` reports the two separately. The XML report and the HTML report
+(open `coverage-reports/html/index.html`) go to `coverage-reports/`, which git ignores.
+
+There is no minimum coverage, so a drop in coverage never fails a check, and no module is
+excluded from measurement: a module no test imports shows up at 0%. Lines marked
+`# pragma: no cover` are the only exclusions.
+
+### Package verification
+
+`uv build --clear` writes the sdist and a wheel built from it to `dist/`.
+`scripts/verify_package.sh` then installs that wheel, without extras and with its dependencies
+pinned to `uv.lock`, into a new virtual environment in a temporary directory, and runs
+`co-scientist --help` from that directory with only `PATH` and `HOME` set. So the check fails if
+the wheel is missing a module the CLI imports, if the base install needs an optional provider
+package such as `google-genai`, or if the CLI needs an API key just to start. It also checks that
+`co_scientist` was imported from the new environment and not from `./src`.
+
+The build backend, `hatchling`, is not in `uv.lock`: `uv build` installs the newest release that
+`[build-system] requires` allows, in an isolated build environment.
 
 ## Continuous integration
 
@@ -30,8 +59,14 @@ one job, `check`.
 - **When it runs.** On every pull request, and on every push to `main`. There are no path or branch
   filters on pull requests: a run that a filter skips never reports `check`, and a required check
   that never reports leaves the pull request pending for good.
-- **What it runs.** A locked dependency install, then Ruff lint, Ruff format, strict mypy and the
-  offline pytest suite, each as its own step, all through `uv run --locked`.
+- **What it runs.** A locked dependency install, then Ruff lint, Ruff format, strict mypy, the
+  offline pytest suite with coverage, a coverage summary, the coverage report upload, the package
+  build and the package verification, each as its own step. The checks and tests run through
+  `uv run --locked`.
+- **Coverage reports.** The job page's summary shows line and branch coverage in total, per
+  package and per file. The HTML and XML reports are uploaded as the `coverage-reports` artifact
+  of the run, kept for 14 days. Both steps also run when tests fail, so a failing run keeps its
+  reports, and the job still fails. Coverage goes nowhere outside GitHub Actions.
 - **Offline.** The job receives no secrets and no model provider credentials, and never passes
   `--live` to pytest, so it makes no model API calls. Live tests are run by hand.
 - **Permissions.** The workflow token is read-only (`contents: read`), and the checkout does not
