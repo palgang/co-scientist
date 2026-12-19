@@ -101,8 +101,8 @@ Dependabot creates its own `dependabot/...` branches.
   dependencies, or the constitution.
 - Safety screening of research goals and hypotheses must never become bypassable through a
   configuration or development flag (constitution, Principle III).
-- Do not post details of a suspected vulnerability in a public issue or pull request. Contact
-  the maintainer, @palgang, and ask for a private channel first.
+- Do not post details of a suspected vulnerability in a public issue or pull request. Report
+  it privately as described in [`SECURITY.md`](SECURITY.md).
 
 ## Definition of done
 
