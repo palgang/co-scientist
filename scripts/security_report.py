@@ -32,7 +32,6 @@ import os
 import re
 import sys
 import tomllib
-from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -103,18 +102,20 @@ class RuffKey:
     source: str
 
 
-def load_baseline(path: Path) -> dict[RuffKey, str]:
-    """Read the reviewed findings: one [[finding]] table per finding, each with a reason."""
+def load_baseline(path: Path) -> dict[RuffKey, list[str]]:
+    """Read the reviewed findings: one [[finding]] table per finding, each with a reason.
+
+    Identical lines in one file give findings with the same key; each needs its own entry, so a
+    key maps to one reason per entry.
+    """
     data = tomllib.loads(path.read_text(encoding="utf-8"))
-    entries: dict[RuffKey, str] = {}
+    entries: dict[RuffKey, list[str]] = {}
     for i, item in enumerate(data.get("finding", []), start=1):
         missing = [k for k in ("rule", "path", "source", "reason") if not str(item.get(k, ""))]
         if missing:
             raise ValueError(f"baseline entry {i} is missing {', '.join(missing)}")
         key = RuffKey(item["rule"], item["path"], item["source"].strip())
-        if key in entries:
-            raise ValueError(f"baseline entry {i} duplicates an earlier entry")
-        entries[key] = item["reason"]
+        entries.setdefault(key, []).append(item["reason"])
     return entries
 
 
@@ -150,16 +151,15 @@ def ruff_report(report_path: Path, exit_code: int, baseline_path: Path, root: Pa
             return report.fail(f"could not read line {row} of `{md(rel)}`.")
         found.append((RuffKey(item["code"], rel, source), row, item["message"]))
 
-    remaining = Counter(baseline.keys())
+    remaining = {key: list(reasons) for key, reasons in baseline.items()}
     new: list[tuple[RuffKey, int, str]] = []
     known: list[tuple[RuffKey, int, str]] = []
     for key, row, message in sorted(found, key=lambda f: (f[0].path, f[1])):
-        if remaining[key] > 0:
-            remaining[key] -= 1
-            known.append((key, row, message))
+        if remaining.get(key):
+            known.append((key, row, remaining[key].pop(0)))
         else:
             new.append((key, row, message))
-    stale = [key for key, n in remaining.items() if n > 0]
+    stale = [key for key, reasons in remaining.items() for _ in reasons]
 
     report.lines.append(
         f"Scanned with `ruff check --select S`. {len(found)} findings: "
@@ -203,7 +203,7 @@ def ruff_report(report_path: Path, exit_code: int, baseline_path: Path, root: Pa
             "| --- | --- | --- |",
         ]
         report.lines += [
-            f"| `{k.rule}` | `{md(k.path)}:{row}` | {md(baseline[k])} |" for k, row, _ in known
+            f"| `{k.rule}` | `{md(k.path)}:{row}` | {md(reason)} |" for k, row, reason in known
         ]
     return report
 

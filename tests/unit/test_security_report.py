@@ -92,6 +92,22 @@ def test_ruff_stale_baseline_entry_fails(ruff_tree: Path) -> None:
     assert "no longer match" in result.render()
 
 
+def test_ruff_identical_lines_need_one_entry_each(tmp_path: Path) -> None:
+    src = tmp_path / "src" / "pkg"
+    src.mkdir(parents=True)
+    (src / "mod.py").write_text("assert a\nassert a\n", "utf-8")
+    report = _write_json(
+        tmp_path / "r.json",
+        [_ruff_finding(tmp_path, "S101", 1), _ruff_finding(tmp_path, "S101", 2)],
+    )
+    one = _baseline(tmp_path, ("S101", "assert a"))
+    assert sr.ruff_report(report, 1, one, tmp_path).status == sr.FINDINGS
+    two = _baseline(tmp_path, ("S101", "assert a"), ("S101", "assert a"))
+    assert sr.ruff_report(report, 1, two, tmp_path).status == sr.REVIEW
+    three = _baseline(tmp_path, *[("S101", "assert a")] * 3)
+    assert sr.ruff_report(report, 1, three, tmp_path).status == sr.FINDINGS
+
+
 def test_ruff_clean(ruff_tree: Path) -> None:
     report = _write_json(ruff_tree / "r.json", [])
     result = sr.ruff_report(report, 0, _baseline(ruff_tree), ruff_tree)
@@ -130,7 +146,7 @@ def test_ruff_baseline_entry_without_reason_is_rejected(ruff_tree: Path) -> None
 def test_repository_baseline_is_valid_and_every_entry_has_a_reason() -> None:
     entries = sr.load_baseline(ROOT / ".github/security/ruff-s-baseline.toml")
     assert entries
-    assert all(reason.strip() for reason in entries.values())
+    assert all(reason.strip() for reasons in entries.values() for reason in reasons)
     for key in entries:
         lines = (ROOT / key.path).read_text(encoding="utf-8").splitlines()
         assert key.source in (line.strip() for line in lines), key

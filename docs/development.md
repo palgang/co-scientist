@@ -209,6 +209,14 @@ each in its own job, plus a `summary` job that puts their results in one table:
   cancels that pull request's older run; runs on `main`, scheduled and manual runs are never
   cancelled). Values from the triggering event reach scripts through environment variables,
   never inlined into them.
+- **Code owners.** A pull request can weaken a check in the same change that the check runs
+  on, since `pull_request` workflows run the pull request's own copy of the workflow and
+  scripts. [`.github/CODEOWNERS`](../.github/CODEOWNERS) therefore names an owner for
+  `.github/workflows/`, `.github/security/`, `.github/dependabot.yml`, `CODEOWNERS` itself and
+  `scripts/security_report.py`, so GitHub asks the owner to review every pull request that
+  touches them (from Dependabot, Claude or anyone else). The ruleset on `main` does not require
+  code owner approval, so this does not block a merge; adding that rule would also stop the
+  owner from merging their own pull requests to these files without a second reviewer.
 
 ### Reading the results
 
