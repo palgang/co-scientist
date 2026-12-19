@@ -1,20 +1,66 @@
 name: CI
 
+# Runs on every pull request and on every push to main. There are no path or
+# branch filters on pull_request on purpose: the "check" job below is a
+# required status check, and a filtered-out run would leave it pending forever.
 on:
   push:
     branches: [main]
   pull_request:
 
+# Read-only token: CI only checks out code and runs local commands.
+permissions:
+  contents: read
+
+# Pull requests: one run per pull request, and a new push cancels the older
+# run. Pushes to main: each run gets its own group (keyed by run id), so it is
+# never cancelled or replaced while queued and every commit on main gets a
+# complete result. Runs of other pull requests are never touched.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name == 'pull_request'
+    && format('pr-{0}', github.event.pull_request.number)
+    || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # The job id "check" is the required status check in the branch ruleset.
+  # Do not rename it or give it a `name:`.
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
           python-version: "3.12"
-      - run: uv sync --all-extras
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run mypy
-      - run: uv run pytest
+          enable-cache: true
+          cache-dependency-glob: |
+            uv.lock
+            pyproject.toml
+          prune-cache: true
+
+      # --locked fails if uv.lock is out of date with pyproject.toml instead of
+      # silently re-resolving, so CI always tests the committed lock file.
+      - name: Install locked dependencies
+        run: uv sync --locked --all-extras
+
+      - name: Ruff lint
+        run: uv run --locked ruff check .
+
+      - name: Ruff format
+        run: uv run --locked ruff format --check .
+
+      - name: Mypy (strict)
+        run: uv run --locked mypy
+
+      # Offline: no model provider secrets are passed to this job, and tests
+      # marked `live` are skipped unless pytest is given --live.
+      - name: Pytest (offline)
+        run: uv run --locked pytest
