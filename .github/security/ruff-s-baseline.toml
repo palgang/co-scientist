@@ -1,0 +1,77 @@
+# Reviewed Ruff security (S) findings in src/co_scientist.
+#
+# The "Ruff security rules (S)" job of .github/workflows/security.yml fails on any S finding
+# that is not listed here, and on any entry here that no longer matches the code. Findings that
+# match an entry are still listed in the job summary as "potential findings requiring review";
+# they do not fail the job. This is a record of triage, not a suppression: nothing here hides a
+# finding from Ruff itself, and no `# noqa` comments were added to the code.
+#
+# One [[finding]] per occurrence. An entry matches a finding with the same rule, the same file
+# and the same source line (leading and trailing whitespace ignored), wherever the line moves
+# in the file. Two identical lines in one file need two entries.
+#
+# `reason` says why the finding is acceptable for now, or what should be done about it. Every
+# entry needs one. See docs/development.md, "Security checks", before adding an entry.
+#
+# Baseline established on 2026-12-19 with Ruff 0.17.7 (uv.lock): 8 findings.
+
+# --- S101: assert used for type narrowing -------------------------------------------------
+# `python -O` removes asserts. None of these guards a security boundary: each narrows an
+# Optional for mypy where earlier code already guarantees the value. Recommended follow-up:
+# replace each with an explicit `if ...: raise RuntimeError(...)` and delete its entry.
+
+[[finding]]
+rule = "S101"
+path = "src/co_scientist/literature/__init__.py"
+source = "assert settings.corpus_dir is not None"
+reason = "Type narrowing. LiteratureSettings validation (models/run.py) already rejects a local corpus without corpus_dir. Follow-up: explicit raise."
+
+[[finding]]
+rule = "S101"
+path = "src/co_scientist/providers/structured.py"
+source = "assert isinstance(result, dict)"
+reason = "Type narrowing of the resolved JSON schema, which is a dict because the input schema is. Follow-up: explicit raise."
+
+[[finding]]
+rule = "S101"
+path = "src/co_scientist/providers/tool_loop.py"
+source = "assert response is not None"
+reason = "Type narrowing after the tool loop, which runs at least once for any max_rounds >= 0 and sets response on every pass. Follow-up: explicit raise (also covers a negative max_rounds)."
+
+[[finding]]
+rule = "S101"
+path = "src/co_scientist/supervisor/supervisor.py"
+source = "assert name is not None"
+reason = "Type narrowing: `available` is only true when an embedding model name is configured. Follow-up: explicit raise."
+
+# --- S105: hard-coded password ------------------------------------------------------------
+
+[[finding]]
+rule = "S105"
+path = "src/co_scientist/models/review.py"
+source = "PASS = \"pass\""
+reason = "False positive: a review verdict enum member (pass/fail/unsafe), not a credential. Proposed narrow exception: `# noqa: S105` on this line."
+
+# --- S311: non-cryptographic random generator ---------------------------------------------
+# Both are seeded random.Random instances used for reproducible tournament pairing
+# (Principle V: deterministic by default), never for tokens, keys or anything secret.
+
+[[finding]]
+rule = "S311"
+path = "src/co_scientist/ranking/pairing.py"
+source = "rng = rng or random.Random(0)"
+reason = "False positive: deterministic tournament pairing, not a security use. Proposed narrow exception: `# noqa: S311` on this line."
+
+[[finding]]
+rule = "S311"
+path = "src/co_scientist/supervisor/supervisor.py"
+source = "self.rng = random.Random(seed)"
+reason = "False positive: seeded run RNG for reproducible pairing, not a security use. Proposed narrow exception: `# noqa: S311` on this line."
+
+# --- S314: xml.etree parsing of network data ----------------------------------------------
+
+[[finding]]
+rule = "S314"
+path = "src/co_scientist/literature/scholarly_api.py"
+source = "root = ET.fromstring(response.text)"
+reason = "Needs a decision. Parses arXiv API responses fetched over HTTPS. CPython's parser does not fetch external entities, and expat >= 2.4.1 limits entity-expansion attacks, but a hostile or spoofed response is still untrusted input. Recommended fix: parse with defusedxml (a new runtime dependency), then delete this entry."

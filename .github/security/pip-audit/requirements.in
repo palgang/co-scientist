@@ -1,0 +1,5 @@
+# pip-audit, the dependency auditor run by .github/workflows/security.yml. It is kept out of
+# uv.lock on purpose, so that adding it does not re-resolve the project's own dependencies.
+# requirements.txt is compiled from this file with hashes; see docs/development.md,
+# "Security checks", for how to update it.
+pip-audit==2.10.1

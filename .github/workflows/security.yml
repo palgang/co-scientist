@@ -1,0 +1,318 @@
+name: Security
+
+# Security checks, separate from CI's required "check" job: Ruff's security rules (S) on the
+# application code, a Gitleaks secret scan, and a pip-audit of the locked dependencies. Each tool
+# has its own job; a final "summary" job collects their results. None of these jobs is a
+# required status check yet. See docs/development.md, "Security checks".
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  # Weekly, Monday 05:23 UTC: catches advisories published since the last change, and scans the
+  # whole repository history for secrets.
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+# Read-only token: the jobs only check out code and run local tools. No secrets are used.
+permissions:
+  contents: read
+
+# Same scheme as ci.yml: a new push to a pull request cancels that pull request's older run;
+# every other run (push to main, schedule, manual) gets its own group and is never cancelled.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name == 'pull_request'
+    && format('pr-{0}', github.event.pull_request.number)
+    || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Ruff's flake8-bandit rules (S) on src/co_scientist, with the Ruff version pinned in uv.lock.
+  # Independent of the lint step in ci.yml, which does not select S. Findings already reviewed
+  # in .github/security/ruff-s-baseline.toml are reported but do not fail the job.
+  ruff-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      status: ${{ steps.report.outputs.status }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: |
+            uv.lock
+            pyproject.toml
+          prune-cache: true
+
+      # Only the dev group (Ruff and the other dev tools), not the application or its
+      # dependencies: nothing from src/ is imported or executed.
+      - name: Install the locked dev tools
+        run: uv sync --locked --only-group dev
+
+      # The exit code is kept for the report step, which decides the result: 0 and 1 are normal
+      # (no findings / findings), anything else is a Ruff failure.
+      - name: Ruff security rules (S)
+        id: scan
+        run: |
+          set +e
+          uv run --locked --only-group dev ruff check --select S --no-fix \
+            --output-format json --output-file "$RUNNER_TEMP/ruff-s.json" src/co_scientist
+          echo "exit-code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Report
+        id: report
+        env:
+          EXIT_CODE: ${{ steps.scan.outputs.exit-code }}
+        run: >-
+          python3 scripts/security_report.py ruff "$RUNNER_TEMP/ruff-s.json"
+          --exit-code "$EXIT_CODE" --baseline .github/security/ruff-s-baseline.toml
+
+  # Gitleaks (open-source CLI, MIT) on git history. Pull requests: the pull request's own
+  # commits. Pushes to main: the pushed commits. Schedule and manual runs: the full history of
+  # every branch and tag. Findings are redacted; no report is uploaded.
+  gitleaks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      status: ${{ steps.report.outputs.status }}
+    env:
+      # To update: see docs/development.md, "Updating Gitleaks". The checksum is the one
+      # published in the release's gitleaks_<version>_checksums.txt for the linux_x64 tarball.
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+    steps:
+      - name: Check out the repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The tarball must match the checksum pinned above (reviewed in this repository) and the
+      # checksum file of the release; either mismatch stops the job before anything runs.
+      - name: Install Gitleaks (checksum verified)
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/gitleaks-bin"
+          mkdir -p "$dir"
+          cd "$dir"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 \
+            --output "$tarball" "$base/$tarball" \
+            --output checksums.txt "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          echo "${GITLEAKS_SHA256}  ${tarball}" | sha256sum --check --strict
+          grep -E "^[0-9a-f]{64}  ${tarball}\$" checksums.txt | sha256sum --check --strict
+          tar -xzf "$tarball" gitleaks
+          test "$(./gitleaks version)" = "$GITLEAKS_VERSION"
+          echo "$dir" >> "$GITHUB_PATH"
+
+      # Values come from the event through env, never inlined into the script.
+      - name: Choose what to scan
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          is_commit() { [[ "$1" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$1^{commit}" 2>/dev/null; }
+          log_opts="" changed=""
+          case "$EVENT" in
+            pull_request)
+              if ! is_commit "$PR_BASE" || ! is_commit "$PR_HEAD"; then
+                echo "::error::The pull request's base or head commit is not in the checkout."
+                exit 1
+              fi
+              log_opts="$PR_BASE..$PR_HEAD"
+              count="$(git rev-list --count "$log_opts")"
+              scope="the ${count} commits of this pull request (${PR_BASE:0:12}..${PR_HEAD:0:12})"
+              changed="$(git diff --name-only "$PR_BASE...$PR_HEAD" -- .gitleaksignore .gitleaks.toml | tr '\n' ' ')"
+              ;;
+            push)
+              if is_commit "$PUSH_BEFORE" && is_commit "$PUSH_AFTER"; then
+                log_opts="$PUSH_BEFORE..$PUSH_AFTER"
+                count="$(git rev-list --count "$log_opts")"
+                scope="the ${count} commits pushed to main (${PUSH_BEFORE:0:12}..${PUSH_AFTER:0:12})"
+              else
+                # A new branch or a force push has no usable "before" commit.
+                scope="the full history of every branch and tag (no usable push range)"
+              fi
+              ;;
+            *)
+              scope="the full history of every branch and tag"
+              ;;
+          esac
+          {
+            echo "log-opts=$log_opts"
+            echo "scope=$scope"
+            echo "changed-config=$changed"
+          } >> "$GITHUB_OUTPUT"
+
+      # --redact keeps secret values out of the log and the report. Leaks exit 2, so that
+      # Gitleaks' own fatal errors (exit 1) are told apart. --ignore-gitleaks-allow: inline
+      # `gitleaks:allow` comments are not honoured; false positives go in .gitleaksignore.
+      - name: Scan for secrets
+        id: scan
+        env:
+          LOG_OPTS: ${{ steps.scope.outputs.log-opts }}
+        run: |
+          set +e
+          args=(git --redact --no-banner --exit-code 2 --ignore-gitleaks-allow
+                --report-format json --report-path "$RUNNER_TEMP/gitleaks.json")
+          if [[ -n "$LOG_OPTS" ]]; then args+=(--log-opts "$LOG_OPTS"); fi
+          gitleaks "${args[@]}" . 2> "$RUNNER_TEMP/gitleaks.log"
+          code=$?
+          cat "$RUNNER_TEMP/gitleaks.log" >&2
+          echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Report
+        id: report
+        env:
+          EXIT_CODE: ${{ steps.scan.outputs.exit-code }}
+          SCOPE: ${{ steps.scope.outputs.scope }}
+          CHANGED_CONFIG: ${{ steps.scope.outputs.changed-config }}
+        run: |
+          read -ra changed <<< "$CHANGED_CONFIG"
+          python3 scripts/security_report.py gitleaks "$RUNNER_TEMP/gitleaks.json" \
+            --exit-code "$EXIT_CODE" --log "$RUNNER_TEMP/gitleaks.log" --scope "$SCOPE" \
+            --changed-config "${changed[@]}"
+
+  # pip-audit of every package pinned in uv.lock: runtime, the `gemini` extra and the dev
+  # group, on every platform. uv.lock is exported, never re-resolved or changed, and nothing
+  # is upgraded. Advisories come from the PyPI JSON API (the PyPA advisory database).
+  pip-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      status: ${{ steps.report.outputs.status }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: |
+            uv.lock
+            pyproject.toml
+            .github/security/pip-audit/requirements.txt
+          prune-cache: true
+
+      # Three exports: all packages (audited), and runtime-only and runtime-plus-extras (used
+      # only to label each finding's scope). --locked fails instead of re-resolving if uv.lock
+      # is out of date. The audited copy drops environment markers so that platform-specific
+      # packages (such as colorama on Windows) are audited too.
+      - name: Export the locked dependency set
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/deps"
+          mkdir -p "$out"
+          export_lock() {
+            uv export --locked --no-emit-project --format requirements.txt --quiet "$@"
+          }
+          export_lock --no-dev --output-file "$out/runtime.txt"
+          export_lock --no-dev --all-extras --output-file "$out/optional.txt"
+          export_lock --all-extras --all-groups --output-file "$out/all.txt"
+          python3 scripts/security_report.py strip-markers "$out/all.txt" "$out/audit.txt"
+          git diff --exit-code -- uv.lock pyproject.toml
+
+      # pip-audit is not in uv.lock; it comes from its own hash-pinned requirements file and
+      # runs in a separate virtual environment.
+      - name: Install pip-audit (hash-pinned)
+        run: |
+          set -euo pipefail
+          uv venv --quiet --python 3.12 "$RUNNER_TEMP/pip-audit-venv"
+          uv pip install --quiet --require-hashes --python "$RUNNER_TEMP/pip-audit-venv" \
+            -r .github/security/pip-audit/requirements.txt
+
+      # --disable-pip: audit the exported pins as they are, without pip resolving anything.
+      # --strict: fail if any package cannot be collected.
+      - name: Audit dependencies
+        id: scan
+        run: |
+          set +e
+          "$RUNNER_TEMP/pip-audit-venv/bin/pip-audit" \
+            --requirement "$RUNNER_TEMP/deps/audit.txt" --require-hashes --disable-pip --strict \
+            --vulnerability-service pypi --progress-spinner off \
+            --format json --output "$RUNNER_TEMP/pip-audit.json"
+          echo "exit-code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Report
+        id: report
+        env:
+          EXIT_CODE: ${{ steps.scan.outputs.exit-code }}
+        run: >-
+          python3 scripts/security_report.py pip-audit "$RUNNER_TEMP/pip-audit.json"
+          --exit-code "$EXIT_CODE" --requirements "$RUNNER_TEMP/deps/audit.txt"
+          --scope "runtime=$RUNNER_TEMP/deps/runtime.txt"
+          --scope "optional (gemini)=$RUNNER_TEMP/deps/optional.txt"
+          --scope "dev=$RUNNER_TEMP/deps/all.txt"
+
+  # One table for the whole run. Fails when any security job did not succeed, so its own
+  # result matches the jobs above.
+  summary:
+    if: ${{ always() }}
+    needs: [ruff-security, gitleaks, pip-audit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Summarize the security jobs
+        env:
+          RUFF_RESULT: ${{ needs.ruff-security.result }}
+          RUFF_STATUS: ${{ needs.ruff-security.outputs.status }}
+          GITLEAKS_RESULT: ${{ needs.gitleaks.result }}
+          GITLEAKS_STATUS: ${{ needs.gitleaks.outputs.status }}
+          PIP_AUDIT_RESULT: ${{ needs.pip-audit.result }}
+          PIP_AUDIT_STATUS: ${{ needs.pip-audit.outputs.status }}
+        run: |
+          set -euo pipefail
+          describe() {
+            case "$1/$2" in
+              success/clean) echo "✅ Clean" ;;
+              success/review) echo "⚠️ Potential findings requiring review" ;;
+              */findings) echo "❌ Security findings" ;;
+              */tool-failure) echo "💥 Tool execution failure" ;;
+              failure/*) echo "💥 Tool execution failure (a setup step failed; see the job log)" ;;
+              cancelled/*) echo "⏹️ Cancelled" ;;
+              *) echo "❔ Unknown ($1)" ;;
+            esac
+          }
+          failed=0
+          {
+            echo "## Security checks"
+            echo
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+            for job in "Ruff security rules (S):RUFF" "Gitleaks secret scan:GITLEAKS" \
+                       "pip-audit dependency audit:PIP_AUDIT"; do
+              label="${job%%:*}" var="${job##*:}"
+              result="${var}_RESULT" status="${var}_STATUS"
+              echo "| ${label} | $(describe "${!result}" "${!status}") |"
+              if [[ "${!result}" != "success" ]]; then failed=1; fi
+            done
+            echo
+            echo "Each job's own summary lists the details."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"

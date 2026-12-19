@@ -1,0 +1,10 @@
+# Changes to these files need a review from the code owner. They define the CI and security
+# checks, and a pull request could otherwise weaken a check in the same change it is checked by.
+# GitHub requests the owner's review automatically on any pull request that touches them. The
+# main ruleset does not require code owner approval (as of 2026-12-19), so this does not block a
+# merge; see docs/development.md, "Security checks".
+/.github/workflows/                 @palgang
+/.github/security/                  @palgang
+/.github/dependabot.yml             @palgang
+/.github/CODEOWNERS                 @palgang
+/scripts/security_report.py         @palgang

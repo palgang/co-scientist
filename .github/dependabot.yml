@@ -57,3 +57,18 @@ updates:
     commit-message:
       prefix: deps
       prefix-development: deps-dev
+
+  # pip-audit, the dependency auditor of .github/workflows/security.yml. It is a CI tool kept
+  # out of uv.lock, pinned with hashes in .github/security/pip-audit/requirements.txt (compiled
+  # from requirements.in with `uv pip compile`). Same weekly schedule and cooldown as above.
+  - package-ecosystem: pip
+    directory: /.github/security/pip-audit
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      pip-audit:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
