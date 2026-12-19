@@ -116,6 +116,8 @@ and cost reporting.
 
 ## How it works
 
+![Agents setup: the scientist drives the supervisor through the CLI; the supervisor dispatches tasks to six specialized agents, which call per-agent model providers and literature sources and write to the SQLite workspace](docs/diagrams/agents-setup.drawio.svg)
+
 - **Supervisor** turns the goal into a run configuration (criteria, budget, models) and drives agent
   tasks through a persisted queue with bounded concurrency; runs resume after an interruption.
 - **Generation** proposes hypotheses by literature exploration and simulated debate.
@@ -136,6 +138,12 @@ and cost reporting.
 - Everything is persisted in SQLite: hypotheses with full provenance, reviews, matches, retrieved
   sources and every model call with its tokens, duration and cost. One workspace is one directory,
   so a run can be inspected, resumed or steered from another terminal while it executes.
+
+![Run flow: goal, safety screen, run plan and run start, then iterations of generation, reflection, proximity, ranking and evolution, deep verification and meta-review, until a budget limit, the iteration limit, a stable leaderboard or a pause ends the run with a research overview](docs/diagrams/run-flow.drawio.svg)
+
+The diagrams are editable draw.io files: open a `docs/diagrams/*.drawio.svg` file in
+[draw.io](https://app.diagrams.net) or the VS Code Draw.io extension, edit it, and save it in
+place. The same file is the image the README shows.
 
 ## Does it actually help?
 
@@ -163,6 +171,7 @@ claim about hypothesis quality.
 | `src/co_scientist/memory/` | The SQLite workspace |
 | `src/co_scientist/steering.py`, `cli.py`, `export.py` | Scientist steering, the CLI and exports |
 | `docs/models.md`, `docs/evaluation.md` | Model configuration; the evaluation protocol |
+| `docs/diagrams/` | The draw.io diagrams of the agents setup and the run flow |
 | `examples/config/` | A mixed hosted/on-prem config and an air-gapped one |
 | `scripts/` | The offline walkthrough and the evaluation-packet builder |
 | `specs/001-hypothesis-engine/` | Spec, plan, data model, contracts and tasks |
