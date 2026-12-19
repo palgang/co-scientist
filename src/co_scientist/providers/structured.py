@@ -43,6 +43,11 @@ def strict_schema(model: type[BaseModel]) -> dict[str, Any]:
                 return resolve(copy.deepcopy(defs[name]))
             out: dict[str, Any] = {}
             for key, value in node.items():
+                if key == "properties" and isinstance(value, dict):
+                    # Property names are data, not schema keywords: a field called
+                    # "title" or "format" must survive the keyword filter.
+                    out[key] = {name: resolve(sub) for name, sub in value.items()}
+                    continue
                 if key in _UNSUPPORTED_KEYS:
                     continue
                 out[key] = resolve(value)
