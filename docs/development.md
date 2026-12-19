@@ -113,14 +113,15 @@ Dependabot opens two kinds of pull request, and they follow different rules.
 When a dependency in `uv.lock` (direct or transitive) or a pinned action has a published
 advisory with a fixed version, Dependabot raises an alert and opens a security update pull request
 for it. Dependabot security updates are enabled in the repository settings; they need no entry in
-`dependabot.yml`, and the settings there that only apply to version updates don't hold them back:
+`dependabot.yml`, and the settings there that only apply to version updates don't hold them back
+(this is GitHub's documented behaviour as of December 2026):
 
 - **No cooldown.** A security fix is proposed as soon as it is available, not seven days later.
 - **Not grouped.** Each vulnerable dependency gets its own pull request, even when its fix is a
   minor or patch release that a version update would group.
 - **Separate limit.** They don't count toward the limit of five open Python version updates;
   GitHub applies its own fixed limit of ten open security updates.
-- They do use the `deps:` / `deps-dev:` prefixes.
+- They do use the `deps:` / `deps-dev:` prefixes and the `increase-if-necessary` strategy.
 
 Review and merge these first. If one fails `check`, fix forward in the same pull request or a new
 one, instead of leaving the alert open.
@@ -145,13 +146,21 @@ Routine version updates keep dependencies current when nothing is known to be wr
   or through a security update. To refresh them all on purpose, run `uv lock --upgrade` in a
   normal pull request.
 
-Each Python pull request changes `pyproject.toml` (when a version requirement changes) and `uv.lock`
-together, and `check` installs with `--locked`, so a pull request whose lock file doesn't match
-`pyproject.toml` fails. Dependabot runs its own copy of uv, which can differ from the version
-pinned in `ci.yml` (Dependabot used 0.13.7 when this was set up; CI pins 0.14.0). Both read and
-write the same lock file format (`version = 1`, `revision = 5`) today. If a Dependabot pull
-request ever rewrites the lock file's header or `check` reports a lock mismatch, re-lock locally
-with the pinned uv (`uv lock`) and push the result to the pull request branch.
+**Minimum versions stay put.** The uv entry sets `versioning-strategy: increase-if-necessary`. The
+requirements in `pyproject.toml` are lower bounds (`anthropic>=2.21`), and a new release almost
+always satisfies them, so a typical Python pull request changes only the pinned version in
+`uv.lock`, and the floors that users of the package see stay where they are. Dependabot edits a
+requirement in `pyproject.toml` only when it excludes the new release. Raise a floor by hand, in a
+normal pull request, when the code starts to need a newer version of a dependency.
+
+When a pull request does change `pyproject.toml`, it changes `uv.lock` in the same commit. `check`
+installs with `--locked`, so a pull request whose lock file doesn't match `pyproject.toml` fails.
+
+Dependabot runs its own copy of uv, which can differ from the version pinned in `ci.yml`
+(Dependabot used 0.13.7 when this was set up; CI pins 0.14.0). Both read and write the same lock
+file format (`version = 1`, `revision = 5`) today. If a Dependabot pull request ever rewrites the
+lock file's header or `check` reports a lock mismatch, re-lock locally with the pinned uv
+(`uv lock`) and push the result to the pull request branch.
 
 Dependabot does not update:
 

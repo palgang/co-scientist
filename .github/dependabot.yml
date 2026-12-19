@@ -27,9 +27,9 @@ updates:
 
   # Python dependencies: pyproject.toml and uv.lock at the repository root.
   # Covers [project] dependencies, [project.optional-dependencies] (the
-  # `gemini` extra) and [dependency-groups] (the `dev` group), and the
-  # transitive dependencies pinned in uv.lock. Each pull request updates
-  # pyproject.toml (when a requirement changes) and uv.lock together.
+  # `gemini` extra) and [dependency-groups] (the `dev` group). Version updates
+  # cover these direct dependencies; transitive ones in uv.lock move only when a
+  # direct update needs it, or through security updates.
   - package-ecosystem: uv
     directory: /
     schedule:
@@ -37,6 +37,10 @@ updates:
     # Same one-week wait as the actions above, for version updates only.
     cooldown:
       default-days: 7
+    # Keep the ">=" lower bounds in pyproject.toml as they are when the new
+    # release already satisfies them, and only move the pin in uv.lock. A
+    # requirement is changed only when it excludes the new release.
+    versioning-strategy: increase-if-necessary
     # At most five open version-update pull requests from this entry.
     # Security-update pull requests have their own limit and are not counted.
     open-pull-requests-limit: 5
