@@ -54,7 +54,8 @@ CI is one GitHub Actions workflow, [`.github/workflows/ci.yml`](../.github/workf
 one job, `check`. The security checks run in a separate workflow, described under
 [Security checks](#security-checks).
 
-- **Required check.** The branch ruleset on `main` requires the `check` job. Its job id is the
+- **Required check.** The branch ruleset on `main` requires the `check` job (and the `gitleaks`
+  job of the security workflow; see [Security checks](#security-checks)). Its job id is the
   check's name, so it must not be renamed, removed or given a `name:`. New checks go in as steps
   of `check`, not as new jobs, unless the ruleset is updated at the same time.
 - **When it runs.** On every pull request, and on every push to `main`. There are no path or branch
@@ -195,9 +196,15 @@ each in its own job, plus a `summary` job that puts their results in one table:
   since the last change and scans the full git history for secrets. GitHub turns scheduled runs
   off after 60 days without repository activity; re-enable the workflow from the Actions tab if
   that happens.
-- **Not required (yet).** None of these jobs is a required status check, and `check` in `ci.yml`
-  is unchanged. A red security job does not block merging; read its summary before merging
-  anyway.
+- **Required: `gitleaks` only.** Since 2026-12-19 the branch ruleset on `main` requires the
+  `gitleaks` job, next to `check`, so a pull request with a secret finding or a failed scan cannot
+  merge. Its job id is the check's name: do not rename it, remove it or give it a `name:`
+  without updating the ruleset in the same change. It always reports on pull requests into
+  `main`, because the workflow has no path filters and the job needs no secrets (so Dependabot
+  pull requests get it too). `ruff-security`, `pip-audit` and `summary` are not required: a red
+  one does not block merging, but read its summary before merging anyway. The plan is to
+  require `pip-audit` after a few weeks of clean weekly runs, and `ruff-security` once its
+  baseline is cleared.
 - **Offline from model providers.** The workflow gets no secrets and no model provider
   credentials, never installs or runs the application, and never runs tests. Its only network
   access is GitHub (checkout, the Gitleaks download), PyPI (package installs and pip-audit's

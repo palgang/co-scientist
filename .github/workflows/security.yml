@@ -2,8 +2,9 @@ name: Security
 
 # Security checks, separate from CI's required "check" job: Ruff's security rules (S) on the
 # application code, a Gitleaks secret scan, and a pip-audit of the locked dependencies. Each tool
-# has its own job; a final "summary" job collects their results. None of these jobs is a
-# required status check yet. See docs/development.md, "Security checks".
+# has its own job; a final "summary" job collects their results. The "gitleaks" job is a
+# required status check in the main branch ruleset; the others are not. See
+# docs/development.md, "Security checks".
 on:
   pull_request:
     branches: [main]
@@ -84,6 +85,9 @@ jobs:
   # Gitleaks (open-source CLI, MIT) on git history. Pull requests: the pull request's own
   # commits. Pushes to main: the pushed commits. Schedule and manual runs: the full history of
   # every branch and tag. Findings are redacted; no report is uploaded.
+  # The job id "gitleaks" is a required status check in the branch ruleset. Do not rename it
+  # or give it a `name:`, and do not add path filters to pull_request, which would leave the
+  # check pending on pull requests that the filter skips.
   gitleaks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
