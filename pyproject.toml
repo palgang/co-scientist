@@ -29,6 +29,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "ruff>=0.8",
     "mypy>=1.13",
+    "pytest-cov>=7.1",
 ]
 
 [build-system]
@@ -43,6 +44,25 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = ["live: calls real model APIs or servers; skipped unless --live is given"]
+
+[tool.coverage.run]
+# Measure only the application package, and every module in it, including any
+# no test imports (they are reported at 0%, not left out).
+source = ["src/co_scientist"]
+branch = true
+relative_files = true
+
+[tool.coverage.report]
+show_missing = true
+precision = 1
+# No fail_under on purpose: coverage is reported, not enforced, for now.
+# Nothing is excluded beyond coverage's default "# pragma: no cover" lines.
+
+[tool.coverage.html]
+directory = "coverage-reports/html"
+
+[tool.coverage.xml]
+output = "coverage-reports/coverage.xml"
 
 [tool.ruff]
 line-length = 100
