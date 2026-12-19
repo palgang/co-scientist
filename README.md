@@ -171,6 +171,7 @@ claim about hypothesis quality.
 | `src/co_scientist/memory/` | The SQLite workspace |
 | `src/co_scientist/steering.py`, `cli.py`, `export.py` | Scientist steering, the CLI and exports |
 | `docs/models.md`, `docs/evaluation.md` | Model configuration; the evaluation protocol |
+| `docs/development.md` | Local checks and how CI works |
 | `docs/diagrams/` | The draw.io diagrams of the agents setup and the run flow |
 | `examples/config/` | A mixed hosted/on-prem config and an air-gapped one |
 | `scripts/` | The offline walkthrough and the evaluation-packet builder |
@@ -186,3 +187,7 @@ This repository uses [GitHub Spec Kit](https://github.com/github/spec-kit).
   `/speckit-analyze`, `/speckit-implement` (in `.claude/skills/`)
 
 Changes start from the spec: update it, re-plan, regenerate tasks, then implement.
+
+Every pull request must pass the `check` job in CI: lint, format, strict type check and the offline
+test suite. [`docs/development.md`](docs/development.md) has the commands to run them locally and
+explains how CI is set up.
