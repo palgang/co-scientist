@@ -1,0 +1,72 @@
+name: Maintenance
+description: Refactoring, technical debt, documentation, dependencies, CI or developer tooling, with no intended change to application behaviour.
+title: "Maintenance: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for work that leaves application behaviour unchanged. Such changes need no
+        spec, and their pull request says so. If the work would change what the application
+        does, use the feature or bug form instead.
+
+        Routine dependency version bumps come from Dependabot and need no issue. Report
+        vulnerabilities privately as described in
+        [SECURITY.md](https://github.com/palgang/co-scientist/blob/main/SECURITY.md).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of work
+      options:
+        - Refactoring or technical debt
+        - Documentation
+        - Dependency maintenance
+        - CI or GitHub Actions
+        - Developer tooling
+        - Tests
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: Current situation
+      description: What is there now and why it is a problem. Link files and lines where you can.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed improvement
+    validations:
+      required: true
+  - type: textarea
+    id: benefits
+    attributes:
+      label: Expected benefits
+    validations:
+      required: false
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What is included and what is left for later.
+    validations:
+      required: false
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification criteria
+      description: How a reviewer can confirm the work is done and behaviour is unchanged.
+      placeholder: |
+        - [ ] Full local check sequence passes
+        - [ ] ...
+    validations:
+      required: true
+  - type: input
+    id: spec
+    attributes:
+      label: Relevant specification
+      description: Optional. A spec or task this relates to, if any.
+      placeholder: e.g. specs/001-hypothesis-engine/tasks.md T042
+    validations:
+      required: false

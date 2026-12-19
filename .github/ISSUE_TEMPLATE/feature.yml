@@ -1,0 +1,65 @@
+name: Feature request
+description: New or changed application behaviour. Accepted features are specified with Spec Kit before they are built.
+title: "Feature: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Behaviour changes are specified with Spec Kit (`specs/NNN-feature-name/`) before
+        implementation; this issue records the need and the agreed outcome, and the spec holds
+        the detailed requirements and tasks. See
+        [CONTRIBUTING.md](https://github.com/palgang/co-scientist/blob/main/CONTRIBUTING.md#issues-and-specifications).
+
+        This issue is public. Do not include credentials or private research data.
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Problem or motivation
+      description: What you are trying to do and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome
+      description: What should be possible once this is done, from the scientist's or contributor's point of view.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Observable, testable conditions. They seed the spec's acceptance scenarios.
+      placeholder: |
+        - [ ] Given ..., when ..., then ...
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and exclusions
+      description: What is in scope, and what is deliberately left out.
+    validations:
+      required: false
+  - type: input
+    id: spec
+    attributes:
+      label: Relevant existing specification
+      description: A spec directory or requirement this extends or changes, or "none" for a new feature.
+      placeholder: e.g. specs/001-hypothesis-engine/spec.md FR-012, or none
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Links, papers, examples. Public material only.
+    validations:
+      required: false
