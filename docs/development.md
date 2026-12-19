@@ -46,7 +46,19 @@ one job, `check`.
   virtual environment itself is not cached: `uv sync` rebuilds it from the cache each run. A pull
   request's cache is only visible to that pull request; runs on `main` save the cache every pull
   request can restore.
-- **Pinned versions.** Each action is pinned to a full commit SHA, with its release tag in a
-  comment, and uv itself is pinned through `setup-uv`'s `version` input. To update one, take the
-  commit the new release tag points to, check that it is on the action's default branch and that
-  GitHub shows it as verified, and update the SHA and the tag comment together.
+- **Pinned versions.** Every action in every workflow is pinned to a full commit SHA, with its
+  release tag in a comment, and uv itself is pinned through `setup-uv`'s `version` input in
+  `ci.yml`. Dependabot ([`.github/dependabot.yml`](../.github/dependabot.yml)) checks the action
+  pins weekly, proposes a release only once it is at least 7 days old, and opens one grouped pull
+  request (`ci:` prefix) that updates the SHAs and their tag comments together; before merging it,
+  check that each new commit is on the action's default or release branch and that GitHub shows it
+  as verified. Dependabot does not update the uv `version` input: bump that by hand, run the local
+  checks with the new uv, and check `uv lock --check`.
+
+## Other workflows
+
+`claude.yml` (answers `@claude` mentions) and `claude-code-review.yml` (reviews each pull request)
+run Claude Code and need a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` repository secret. They
+are not required checks and are separate from `check`, which stays offline. Pull requests opened by
+Dependabot don't receive repository secrets, so the review job is expected to fail on them; that
+doesn't block merging, and `check` still runs normally.
