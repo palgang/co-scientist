@@ -59,6 +59,25 @@ Open issues with the forms in the issue chooser: **Bug report**, **Feature reque
 [`SECURITY.md`](SECURITY.md) describes, never in an issue. Issues are public, so leave out
 credentials, private or unpublished research data and unsanitized logs.
 
+### Labels
+
+The bug form applies `bug`, the feature form `enhancement` and the maintenance form
+`maintenance`. Maintainers add the rest during triage:
+
+| Group | Labels |
+|---|---|
+| Type | `bug`, `enhancement`, `maintenance`, `documentation` |
+| Work kind | `tech-debt`, `testing` |
+| Component | `area: cli`, `area: supervisor`, `area: safety`, `area: agents`, `area: ranking`, `area: literature`, `area: providers`, `area: persistence` |
+| Review requirement | `needs-spec` (changes behaviour without a spec yet), `sensitive-change` (touches an area `CLAUDE.md` lists as sensitive) |
+| Dependabot | `dependencies`, `github_actions` (applied automatically) |
+| Triage | `duplicate`, `invalid`, `wontfix`, `question`, `good first issue`, `help wanted` |
+
+Priority, effort and status belong in GitHub Projects fields, not labels. The bug form's
+**Component** dropdown has exactly one option per `area:` label, plus "Not sure": when you add,
+rename or remove either, change the other in the same pull request. Labels are repository
+settings, so the pull request lists the label changes for a maintainer to make.
+
 ### When a change needs a specification
 
 The constitution's rule decides, not the issue type:

@@ -59,6 +59,8 @@ body:
       label: Component
       description: Where you think the problem is, if you know.
       multiple: true
+      # One option per `area:` label, plus "Not sure". Change both in the same pull request
+      # (CONTRIBUTING.md, "Labels").
       options:
         - CLI
         - Supervisor, task queue or budget
@@ -67,8 +69,7 @@ body:
         - Ranking and tournament
         - Literature search
         - Model providers and configuration
-        - Workspace, memory and persistence
-        - Export
+        - Workspace, memory, persistence and export
         - Not sure
     validations:
       required: false
