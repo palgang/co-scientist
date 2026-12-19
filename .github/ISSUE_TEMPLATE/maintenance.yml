@@ -1,6 +1,7 @@
 name: Maintenance
 description: Refactoring, technical debt, documentation, dependencies, CI or developer tooling, with no intended change to application behaviour.
 title: "Maintenance: "
+labels: ["maintenance"]
 body:
   - type: markdown
     attributes:
