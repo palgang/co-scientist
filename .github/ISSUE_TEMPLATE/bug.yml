@@ -1,0 +1,101 @@
+name: Bug report
+description: Something in Co-Scientist does not behave as its spec, README or CLI help says.
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. **Do not include** API keys or other credentials, private or
+        unpublished research data (goals, hypotheses, run records, exports), or details of a
+        security vulnerability. Report vulnerabilities privately as described in
+        [SECURITY.md](https://github.com/palgang/co-scientist/blob/main/SECURITY.md).
+
+        Wrong, unoriginal or poorly grounded hypotheses are welcome here, ideally with a
+        non-sensitive example goal.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem description
+      description: What went wrong, in a sentence or two.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: The commands you ran, using a non-sensitive example goal where you can.
+      placeholder: |
+        1. uv run co-scientist goal new "..."
+        2. uv run co-scientist run plan <goal-id> --budget-cost 1 --max-iterations 1
+        3. uv run co-scientist run start <run-id> --follow
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What should have happened, and where that is documented if you know (spec requirement, README, CLI help).
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Application version
+      description: The commit you ran (`git rev-parse --short HEAD`). Only the latest commit on `main` is supported.
+      placeholder: e.g. 9d07d82
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Where you think the problem is, if you know.
+      multiple: true
+      options:
+        - CLI
+        - Supervisor, task queue or budget
+        - Safety screening
+        - Agents (Generation, Reflection, Ranking, Proximity, Evolution, Meta-review)
+        - Ranking and tournament
+        - Literature search
+        - Model providers and configuration
+        - Workspace, memory and persistence
+        - Export
+        - Not sure
+    validations:
+      required: false
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, Python and uv versions, and the provider and model profile involved. Do not paste config files that contain keys.
+      placeholder: |
+        OS: Ubuntu 24.04
+        Python: 3.12.8, uv 0.9.x
+        Provider / model profile: ...
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs or error messages
+      description: Remove API keys, tokens, account IDs, file paths you consider private and any unpublished research content before pasting.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Optional. How we will know it is fixed, if that is not just "the expected behaviour happens".
+      placeholder: "- [ ] ..."
+    validations:
+      required: false

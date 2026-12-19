@@ -24,7 +24,8 @@ tests.
 ## Workflow
 
 1. **Start from an issue or a spec.** Behaviour changes need a specification (see below). Open
-   an issue first for anything larger than a small fix, so the approach can be agreed.
+   an issue first for anything larger than a small fix, so the approach can be agreed; see
+   [Issues and specifications](#issues-and-specifications).
 2. **Branch** from an up-to-date `main` (names below). Never commit directly to `main`.
 3. **Write the failing test first**, then the code that makes it pass.
 4. **Run the local checks** in [`docs/development.md`](docs/development.md#local-checks), the
@@ -45,6 +46,80 @@ Changes that leave application behaviour unchanged (CI, tooling, documentation) 
 the pull request says so instead of linking one. The constitution itself changes only through
 `/speckit-constitution`, in a pull request of its own that states the rationale.
 
+## Issues and specifications
+
+GitHub Issues and Spec Kit do different jobs. An issue records a need: a bug, a feature request
+or maintenance work, with the outcome and acceptance criteria someone wants. A spec in
+`specs/NNN-feature-name/` records how a behaviour change is specified, designed and broken into
+tasks. Issues are where work is proposed, discussed and tracked; specs are where behaviour is
+defined.
+
+Open issues with the forms in the issue chooser: **Bug report**, **Feature request** or
+**Maintenance**. Blank issues are turned off. Report security vulnerabilities privately, as
+[`SECURITY.md`](SECURITY.md) describes, never in an issue. Issues are public, so leave out
+credentials, private or unpublished research data and unsanitized logs.
+
+### When a change needs a specification
+
+The constitution's rule decides, not the issue type:
+
+| The change | Needs a spec? | Needs an issue? |
+|---|---|---|
+| Changes application behaviour: a new feature, a changed CLI, a changed agent contract or persisted schema | Yes: a new spec, or an update to the spec that covers it, before code | Yes, normally a feature request |
+| Fixes a bug, where the spec already states the correct behaviour | No new spec; link the requirement the fix restores | For anything beyond a small, obvious fix |
+| Fixes a bug where the spec is silent or wrong about the correct behaviour | Yes: update the spec first, because the fix defines behaviour | Yes |
+| Leaves behaviour unchanged: refactoring, tests, documentation, CI, tooling, dependencies | No; the PR says "No spec: behaviour-neutral" | Only when the work is worth tracking or discussing first |
+
+No issue is needed for a typo, a broken link, a one-line fix that is obvious from the diff, or
+a Dependabot pull request.
+
+### One issue per outcome, not per task
+
+A feature issue tracks the whole feature. Once the spec exists, its `tasks.md` is the task list:
+do not copy individual Spec Kit tasks (`T042`) into separate issues, because the two lists drift
+apart. Instead:
+
+- link the spec directory from the feature issue, and the issue from the spec's pull request;
+- refer to tasks by ID in commits and pull requests (`T040–T042`), not by opening issues for them;
+- open a separate issue only for work that falls outside the current spec's tasks, such as a bug
+  found in shipped behaviour, maintenance work, or a follow-up the spec deliberately excluded.
+
+### Referencing issues from branches and pull requests
+
+- Branches under `<type>/` may start their description with the issue number:
+  `fix/123-arxiv-timeout`. Spec Kit branches keep their `NNN-feature-name` form, whose number is
+  the spec's, not the issue's, and session-assigned `claude/...` branches keep their name; link
+  the issue from the pull request instead.
+- Commit messages may reference the issue with `#123` in the body.
+- The pull request's **Related issue** line says how it relates to the issue:
+  - `Closes #123` (or `Fixes #123`) only when the pull request meets every acceptance
+    criterion in the issue. GitHub then closes the issue when the pull request merges into
+    `main`.
+  - `Part of #123` when it delivers only some of them, for example one slice of a spec's tasks.
+    The issue stays open.
+  - `N/A` when there is no issue.
+
+### Incomplete acceptance criteria
+
+If a pull request does not meet every acceptance criterion of its issue, say so rather than
+closing the issue: use `Part of #123`, list each criterion under **Acceptance criteria and
+verification** as met, not met or not verified, and say what remains under **Known limitations
+and outstanding work**. If the criteria themselves are missing, untestable or contradict the
+spec, ask in the issue before implementing, and update the issue (or the spec, for behaviour)
+once it is settled.
+
+### Deferred review findings
+
+A review finding that is valid but out of scope for the pull request is recorded, not dropped
+and not fixed silently:
+
+1. Note it in the pull request's **Known limitations and outstanding work** section, one line
+   each, with file and line where known.
+2. If it belongs to the active spec's remaining work, add or update a task in that spec's
+   `tasks.md` (in this pull request or the next one on the feature). Otherwise open a bug or
+   maintenance issue that links the pull request and review comment.
+3. Reply to the review comment with where the finding now lives.
+
 ## Branch names
 
 Every branch follows one of these patterns, in lowercase with words joined by hyphens:
@@ -52,7 +127,7 @@ Every branch follows one of these patterns, in lowercase with words joined by hy
 | Kind of work | Pattern | Example |
 |---|---|---|
 | A Spec Kit feature | `NNN-feature-name`, matching its `specs/` directory | `002-lab-protocols` |
-| Anything else | `<type>/<short-description>` with type `fix`, `docs`, `ci`, `chore` or `refactor` | `fix/arxiv-timeout` |
+| Anything else | `<type>/<short-description>` with type `fix`, `docs`, `ci`, `chore` or `refactor`, optionally starting with the issue number | `fix/arxiv-timeout`, `fix/123-arxiv-timeout` |
 | Claude Code sessions | `claude/<topic>`, or the branch the session assigns | `claude/pr-template` |
 
 Dependabot creates its own `dependabot/...` branches.

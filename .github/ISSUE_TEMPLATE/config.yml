@@ -1,0 +1,12 @@
+# Issue chooser. Blank issues are off so every issue uses one of the forms in
+# this directory. Vulnerabilities go through private reporting, never a public issue.
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/palgang/co-scientist/security/advisories/new
+    about: >-
+      Report vulnerabilities privately, as SECURITY.md describes. Do not put vulnerability
+      details, credentials or exploit steps in a public issue.
+  - name: Security policy
+    url: https://github.com/palgang/co-scientist/blob/main/SECURITY.md
+    about: What counts as a security issue, and what to file as a normal bug instead.
