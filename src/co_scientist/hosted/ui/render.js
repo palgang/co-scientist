@@ -399,5 +399,8 @@ export function submitGuard() {
 // draws nor schedules a poll; a background refresh leaves a form being edited alone.
 export function afterLoad({ mine, current, quiet, editing, poll }) {
   if (mine !== current) return { show: false, poll: false };
-  return { show: !(quiet && editing), poll };
+  // A refresh skipped for an edited form keeps polling even if the run stopped, so its final
+  // state is drawn once the member leaves the form.
+  const skipped = quiet && editing;
+  return { show: !skipped, poll: poll || skipped };
 }

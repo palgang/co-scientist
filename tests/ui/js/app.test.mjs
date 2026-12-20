@@ -59,3 +59,7 @@ test('a load that finished after the member moved on neither draws nor polls', (
   assert.deepEqual(r.afterLoad({ mine: 2, current: 2, quiet: true, editing: true, poll: true }), { show: false, poll: true });
   assert.deepEqual(r.afterLoad({ mine: 2, current: 2, quiet: false, editing: false, poll: false }), { show: true, poll: false });
 });
+
+test('a refresh skipped for an edited form keeps polling, so a finished run is still drawn', () => {
+  assert.deepEqual(r.afterLoad({ mine: 2, current: 2, quiet: true, editing: true, poll: false }), { show: false, poll: true });
+});
