@@ -110,9 +110,10 @@ similarity = "auto"                       # or embeddings, model_judged, tf_idf
 model = "local-llama"
 ```
 
-Ready-made files are in [`examples/config/`](examples/config/) (mixed hosted/on-prem, and a fully
-air-gapped setup), and [`docs/models.md`](docs/models.md) explains providers, capability fallbacks
-and cost reporting.
+Ready-made files are in [`examples/config/`](examples/config/) (mixed hosted/on-prem, a fully
+air-gapped setup, and Vertex AI on Google Cloud), and [`docs/models.md`](docs/models.md) explains
+providers, capability fallbacks, cost reporting, and using Vertex AI as the model gateway with an
+optional EU region policy.
 
 ## How it works
 

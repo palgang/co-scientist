@@ -106,7 +106,7 @@ It covers two ecosystems at the repository root, and one CI tool:
 - **GitHub Actions** (`github-actions`): the SHA pins in `.github/workflows/`, as described under
   [Continuous integration](#continuous-integration). Prefix `ci:`.
 - **Python** (`uv`): `pyproject.toml` and `uv.lock`. This includes the runtime `dependencies`, the
-  optional `gemini` extra under `[project.optional-dependencies]`, and the `dev` group under
+  optional `gemini` and `vertex` extras under `[project.optional-dependencies]`, and the `dev` group under
   `[dependency-groups]`. Prefixes: `deps:` for runtime and optional dependencies, and
   `deps-dev:` for the dev group.
 - **pip-audit** (`pip`, in `.github/security/pip-audit/`): the hash-pinned requirements of the
@@ -371,7 +371,8 @@ Dependabot can't update the binary. To move to a new release:
 
 pip-audit checks every package pinned in `uv.lock` against the advisories in the PyPI JSON API
 (the PyPA advisory database, also published through OSV). It covers the runtime dependencies,
-the `gemini` extra and the `dev` group, direct and transitive: 64 packages today.
+the `gemini` and `vertex` extras and the `dev` group, direct and transitive. The report's
+"optional (gemini)" label covers both extras.
 
 It audits the lock file as it is. The job exports `uv.lock` with
 `uv export --locked --all-extras --all-groups --no-emit-project`, which fails rather than

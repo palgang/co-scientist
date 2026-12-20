@@ -28,6 +28,7 @@ from co_scientist.models.run import Budget, Run, RunStatus
 from co_scientist.models.telemetry import AgentTask, ModelCallRecord, SourceRecord, TaskStatus
 from co_scientist.models.tournament import TournamentMatch
 from co_scientist.providers.base import Message, ProviderError
+from co_scientist.providers.region_policy import RegionPolicyError, classify, policy_problems
 from co_scientist.providers.registry import (
     CapabilityError,
     ProviderRegistry,
@@ -113,6 +114,8 @@ def run_async[T](factory: Callable[[], Coroutine[Any, Any, T]]) -> T:
         fail(f"refused by the safety screen: {exc}", EXIT_REFUSED)
     except CapabilityError as exc:
         fail("model capabilities: " + "; ".join(exc.problems), EXIT_CAPABILITY)
+    except RegionPolicyError as exc:
+        fail("; ".join(exc.problems), EXIT_CAPABILITY)
     except (ConfigError, NotFoundError, ValidationError, ValueError) as exc:
         fail(str(exc))
     except ProviderError as exc:
@@ -129,12 +132,16 @@ def _agent_table(config: AppConfig) -> list[dict[str, Any]]:
     for agent in AgentName:
         plan = plans[agent]
         settings = config.settings_for(agent)
+        profile = config.profiles.get(plan.profile)
+        route = classify(profile, config.region_policy) if profile else None
         rows.append(
             {
                 "agent": agent.value,
                 "profile": plan.profile,
                 "provider": plan.provider,
                 "model": plan.model,
+                "location": route.location if route else None,
+                "region": route.label if route else None,
                 "settings": settings.model_dump(exclude_none=True),
                 "structured_output": plan.structured.value,
                 "literature": plan.literature.value,
@@ -183,13 +190,17 @@ def models_list() -> None:
 
 
 def _print_agent_rows(rows: list[dict[str, Any]]) -> None:
-    table = Table("agent", "profile", "model", "settings", "json", "literature", "notes")
+    table = Table(
+        "agent", "profile", "model", "location", "settings", "json", "literature", "notes"
+    )
     for r in rows:
         notes = "; ".join(r["notes"] + [f"[red]{p}[/red]" for p in r["problems"]])
+        location = f"{r['location']} ({r['region']})" if r["location"] else ""
         table.add_row(
             r["agent"],
             r["profile"],
             r["model"],
+            location,
             json.dumps(r["settings"]) if r["settings"] else "",
             r["structured_output"],
             r["literature"],
@@ -217,7 +228,7 @@ def models_check(
     if ping:
 
         async def ping_all() -> None:
-            registry = ProviderRegistry(ws.config.profiles)
+            registry = ProviderRegistry(ws.config.profiles, region_policy=ws.config.region_policy)
             try:
                 for name in sorted(names):
                     profile = ws.config.profiles[name]
@@ -234,6 +245,8 @@ def models_check(
                                 None,
                             )
                         reach[name] = "ok"
+                    except RegionPolicyError:
+                        reach[name] = "not contacted: refused by the region policy"
                     except Exception as exc:
                         reach[name] = f"unreachable: {exc}"
             finally:
@@ -241,15 +254,28 @@ def models_check(
 
         asyncio.run(ping_all())
     problems = [p for r in rows for p in r["problems"]]
+    region_problems = policy_problems(ws.config.profiles, ws.config.region_policy)
     unreachable = {n: v for n, v in reach.items() if v != "ok"}
+    ok = not problems and not region_problems and not unreachable
     if state.json_output:
-        emit({"agents": rows, "endpoints": reach, "ok": not problems and not unreachable})
+        emit(
+            {
+                "agents": rows,
+                "endpoints": reach,
+                "region_problems": region_problems,
+                "ok": ok,
+            }
+        )
     else:
         _print_agent_rows(rows)
         for name, status in sorted(reach.items()):
             colour = "green" if status == "ok" else "red"
             console.print(f"[{colour}]{name}: {status}[/{colour}]")
-    if problems or unreachable:
+        for problem in region_problems:
+            console.print(f"[red]{problem}[/red]")
+    if region_problems:
+        raise typer.Exit(EXIT_CAPABILITY)
+    if not ok:
         raise typer.Exit(EXIT_USER)
 
 
@@ -278,7 +304,7 @@ def goal_new(
     )
 
     async def screen() -> ResearchGoal:
-        registry = ProviderRegistry(ws.config.profiles)
+        registry = ProviderRegistry(ws.config.profiles, region_policy=ws.config.region_policy)
         try:
             return await Supervisor(ws.memory, registry).screen(goal, ws.config)
         finally:
@@ -376,7 +402,7 @@ def run_plan(
 
     async def plan() -> Run:
         goal = ws.memory.get(ResearchGoal, goal_id)
-        registry = ProviderRegistry(config.profiles)
+        registry = ProviderRegistry(config.profiles, region_policy=config.region_policy)
         try:
             return await Supervisor(ws.memory, registry).plan_run(
                 goal, config, budget, concurrency=concurrency, hypotheses_per_iteration=hypotheses
@@ -433,7 +459,9 @@ def run_start(
 
     async def start() -> Run:
         run = ws.memory.get(Run, run_id)
-        registry = ProviderRegistry(run.config.profiles)
+        # The policy is the deployment's current one, not the run's snapshot, so a route
+        # refused since the run was planned is refused on resume too (specs/002 FR-A08).
+        registry = ProviderRegistry(run.config.profiles, region_policy=ws.config.region_policy)
         try:
             supervisor = Supervisor(ws.memory, registry, on_event=on_event, seed=seed)
             return await supervisor.execute(run_id)
@@ -487,6 +515,7 @@ def status_cmd(
         row = per_agent.setdefault(task.agent.value, {s.value: 0 for s in TaskStatus})
         row[task.status.value] += 1
     calls = ws.memory.list(ModelCallRecord, run_id=run.id)
+    non_eu = export.non_eu_processing(calls)
     budget = _budget_view(run)
 
     if state.json_output:
@@ -528,6 +557,7 @@ def status_cmd(
                         if (n := sum(1 for c in calls if c.agent == agent))
                     },
                 },
+                "non_eu_processing": non_eu,
             }
         )
         return
@@ -572,6 +602,11 @@ def status_cmd(
             else ""
         )
     )
+    for route in non_eu:
+        console.print(
+            f"  [yellow]non-EU processing: {route['model']} at {route['location']} "
+            f"({route['calls']} calls)[/yellow]"
+        )
 
 
 def _budget_view(run: Run) -> list[dict[str, str]]:

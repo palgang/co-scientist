@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 from typing import Any
+from urllib.parse import urlparse
 
 import openai
 
@@ -22,6 +23,7 @@ from co_scientist.providers.base import (
     ToolSpec,
     Usage,
 )
+from co_scientist.providers.vertex_auth import GoogleTokenSource, TokenSource, openai_base_url
 
 DEFAULT_MAX_TOKENS = 8_192
 
@@ -59,22 +61,41 @@ def _to_openai_messages(system: str, messages: list[Message]) -> list[dict[str, 
 
 
 class OpenAICompatibleProvider(ModelProvider):
-    def __init__(self, profile: ModelProfile, client: Any | None = None) -> None:
+    def __init__(
+        self,
+        profile: ModelProfile,
+        client: Any | None = None,
+        token_source: TokenSource | None = None,
+    ) -> None:
         super().__init__(profile)
+        # Vertex AI gateway (specs/002): a short-lived Google access token is the bearer
+        # credential, fetched for every request; no key is configured.
+        self._tokens: TokenSource | None = None
+        self._base_url = profile.base_url
+        if profile.is_gateway:
+            self._tokens = token_source or GoogleTokenSource()
+            self._base_url = openai_base_url(profile)
         if client is None:
             api_key = os.environ.get(profile.api_key_env) if profile.api_key_env else None
-            if api_key is None and profile.base_url is None:
+            if api_key is None and profile.base_url is None and not profile.is_gateway:
                 api_key = os.environ.get("OPENAI_API_KEY")
             client = openai.AsyncOpenAI(
                 api_key=api_key or "not-needed",
-                base_url=profile.base_url,
+                base_url=self._base_url,
                 timeout=float(profile.timeout_s),
             )
         self._client = client
 
     @property
     def endpoint_host(self) -> str | None:
-        return super().endpoint_host or "api.openai.com"
+        if self._base_url:
+            return urlparse(self._base_url).hostname
+        return "api.openai.com"
+
+    async def _client_for_call(self) -> Any:
+        if self._tokens is None:
+            return self._client
+        return self._client.with_options(api_key=await self._tokens.token())
 
     async def complete(
         self,
@@ -127,7 +148,8 @@ class OpenAICompatibleProvider(ModelProvider):
                 for t in client_tools
             ]
         try:
-            response = await self._client.chat.completions.create(**request)
+            client = await self._client_for_call()
+            response = await client.chat.completions.create(**request)
         except openai.APIStatusError as exc:
             retryable = exc.status_code in (408, 409, 429) or exc.status_code >= 500
             message = f"openai-compatible HTTP {exc.status_code}: {exc.message}"
@@ -169,11 +191,13 @@ class OpenAICompatibleProvider(ModelProvider):
             stop_detail=refusal or None,
             model=response.model or self.profile.model,
             dropped_settings=dropped,
+            usage_reported=u is not None,
         )
 
     async def embed(self, texts: list[str]) -> EmbeddingResponse:
         try:
-            response = await self._client.embeddings.create(model=self.profile.model, input=texts)
+            client = await self._client_for_call()
+            response = await client.embeddings.create(model=self.profile.model, input=texts)
         except openai.APIStatusError as exc:
             retryable = exc.status_code in (408, 409, 429) or exc.status_code >= 500
             message = f"embeddings HTTP {exc.status_code}: {exc.message}"

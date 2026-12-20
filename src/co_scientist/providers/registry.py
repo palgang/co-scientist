@@ -3,6 +3,7 @@ that handles structured output, tool loops, telemetry and budget (FR-023 to FR-0
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -17,6 +18,7 @@ from co_scientist.models.model_config import (
     ModelProfile,
     ModelSettings,
     ProviderName,
+    RegionPolicy,
     SimilarityMethod,
     StructuredOutputMode,
 )
@@ -32,6 +34,14 @@ from co_scientist.providers.base import (
     SourceRef,
     StopKind,
     ToolSpec,
+)
+from co_scientist.providers.region_policy import (
+    CallRoute,
+    RegionPolicyError,
+    call_route,
+    classify,
+    policy_problems,
+    refusal,
 )
 from co_scientist.providers.structured import (
     extract_json,
@@ -199,9 +209,14 @@ def plan_agents(config: RunConfiguration) -> dict[AgentName, AgentPlan]:
     return plans
 
 
-def check_capabilities(config: RunConfiguration) -> dict[AgentName, AgentPlan]:
+def check_capabilities(
+    config: RunConfiguration, region_policy: RegionPolicy | None = None
+) -> dict[AgentName, AgentPlan]:
+    """Refuse a run whose models lack a capability with no fallback, or whose routes the
+    deployment's region policy refuses (specs/002 FR-A06)."""
     plans = plan_agents(config)
     problems = [p for plan in plans.values() for p in plan.problems]
+    problems += policy_problems(config.profiles, region_policy)
     if problems:
         raise CapabilityError(problems)
     return plans
@@ -225,19 +240,31 @@ ProviderFactory = Callable[[ModelProfile], ModelProvider]
 
 
 class ProviderRegistry:
-    """One provider instance per profile, created on first use."""
+    """One provider instance per profile, created on first use.
+
+    With a region policy, a refused profile never gets a provider, whichever path asks for it
+    (an override, a resumed run, a connectivity check).
+    """
 
     def __init__(
-        self, profiles: dict[str, ModelProfile], factory: ProviderFactory | None = None
+        self,
+        profiles: dict[str, ModelProfile],
+        factory: ProviderFactory | None = None,
+        region_policy: RegionPolicy | None = None,
     ) -> None:
         self.profiles = profiles
+        self.region_policy = region_policy
         self._factory = factory
         self._providers: dict[str, ModelProvider] = {}
 
     def get(self, profile_name: str) -> ModelProvider:
         if profile_name not in self._providers:
+            profile = self.profiles[profile_name]
+            route = classify(profile, self.region_policy)
+            if not route.allowed:
+                raise RegionPolicyError([refusal(route)])
             factory = self._factory or build_provider
-            self._providers[profile_name] = factory(self.profiles[profile_name])
+            self._providers[profile_name] = factory(profile)
         return self._providers[profile_name]
 
     async def aclose(self) -> None:
@@ -247,6 +274,15 @@ class ProviderRegistry:
 
 
 CallRecorder = Callable[[ModelCallRecord], None]
+
+
+def _route_fields(route: CallRoute, profile: ModelProfile) -> dict[str, str | None]:
+    return {
+        "publisher": route.publisher,
+        "requested_model": profile.model,
+        "location": route.location,
+        "region_class": route.region_class.value if route.region_class else None,
+    }
 
 
 @dataclass
@@ -274,6 +310,7 @@ class AgentLLM:
         recorder: CallRecorder,
         run_id: str | None = None,
         task_id: str | None = None,
+        region_policy: RegionPolicy | None = None,
     ) -> None:
         self.agent = agent
         self.profile = profile
@@ -283,6 +320,9 @@ class AgentLLM:
         self.run_id = run_id
         self.task_id = task_id
         self.mode = structured_mode(profile)
+        self.route = call_route(profile, region_policy)
+        # Characters of the prompt being sent, for estimating calls whose usage is not reported.
+        self._sent_chars = 0
 
     def _record_error(self, exc: Exception, duration_ms: int) -> None:
         """A failed call is audited too, so cost and debugging see every attempt (FR-022).
@@ -300,6 +340,7 @@ class AgentLLM:
                 provider=self.profile.provider.value,
                 model=self.profile.model,
                 endpoint_host=self.provider.endpoint_host,
+                **_route_fields(self.route, self.profile),
                 duration_ms=duration_ms,
                 stop_reason="error",
                 structured_output_mode=self.mode.value,
@@ -310,6 +351,16 @@ class AgentLLM:
 
     def _record(self, response: ModelResponse, duration_ms: int) -> None:
         usage = response.usage
+        if not response.usage_reported:
+            # An endpoint that omits usage must not escape the run budget (Principle VI): charge
+            # at least a token per three characters sent and the most the call could produce.
+            ceiling = self.settings.max_tokens or self.profile.capabilities.max_output_tokens
+            usage = usage.model_copy(
+                update={
+                    "input_tokens": max(usage.input_tokens, math.ceil(self._sent_chars / 3)),
+                    "output_tokens": max(usage.output_tokens, ceiling),
+                }
+            )
         pricing = self.profile.pricing
         cost = (
             pricing.cost(usage.input_tokens, usage.output_tokens, usage.cache_read_tokens)
@@ -325,6 +376,8 @@ class AgentLLM:
                 provider=self.profile.provider.value,
                 model=response.model or self.profile.model,
                 endpoint_host=self.provider.endpoint_host,
+                **_route_fields(self.route, self.profile),
+                usage_reported=response.usage_reported,
                 input_tokens=usage.input_tokens,
                 output_tokens=usage.output_tokens,
                 cache_read_tokens=usage.cache_read_tokens,
@@ -358,6 +411,7 @@ class AgentLLM:
                     name=schema.__name__, json_schema=json_schema, mode="json_mode"
                 )
         responses: list[ModelResponse] = []
+        self._sent_chars = len(full_system) + len(user)
 
         def hook(response: ModelResponse, duration_ms: int) -> None:
             responses.append(response)
@@ -427,6 +481,7 @@ class EmbeddingClient:
         recorder: CallRecorder,
         run_id: str | None = None,
         task_id: str | None = None,
+        region_policy: RegionPolicy | None = None,
     ) -> None:
         self.agent = agent
         self.profile = profile
@@ -434,6 +489,7 @@ class EmbeddingClient:
         self.recorder = recorder
         self.run_id = run_id
         self.task_id = task_id
+        self.route = call_route(profile, region_policy)
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         started = time.monotonic()
@@ -450,6 +506,7 @@ class EmbeddingClient:
                 provider=self.profile.provider.value,
                 model=response.model or self.profile.model,
                 endpoint_host=self.provider.endpoint_host,
+                **_route_fields(self.route, self.profile),
                 input_tokens=tokens,
                 duration_ms=duration_ms,
                 stop_reason="embedding",

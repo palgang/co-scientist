@@ -54,8 +54,14 @@ class ModelCallRecord(Record):
     agent: AgentName
     model_profile: str
     provider: str
-    model: str
+    model: str  # as served, when the endpoint reports it
     endpoint_host: str | None = None
+    # Gateway route and region (specs/002 FR-A11). Optional, so older records still load.
+    publisher: str | None = None
+    requested_model: str | None = None
+    location: str | None = None
+    region_class: str | None = None
+    usage_reported: bool = True
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0

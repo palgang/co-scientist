@@ -39,6 +39,9 @@ class Provenance(BaseModel):
     model: str | None = None
     prompt_version: str | None = None
     task_id: str | None = None
+    # Where the producing call was processed (specs/002 FR-A09).
+    location: str | None = None
+    region_class: str | None = None
 
 
 _TRANSITIONS: dict[HypothesisStatus, set[HypothesisStatus]] = {

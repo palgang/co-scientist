@@ -27,10 +27,16 @@ def fake_providers(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     original = ProviderRegistry.__init__
 
     def patched(
-        self: ProviderRegistry, profiles: dict[str, ModelProfile], factory: Any = None
+        self: ProviderRegistry,
+        profiles: dict[str, ModelProfile],
+        factory: Any = None,
+        region_policy: Any = None,
     ) -> None:
         original(
-            self, profiles, factory=lambda profile: FakeModelProvider.from_file(profile, RECORDINGS)
+            self,
+            profiles,
+            factory=lambda profile: FakeModelProvider.from_file(profile, RECORDINGS),
+            region_policy=region_policy,
         )
 
     monkeypatch.setattr(ProviderRegistry, "__init__", patched)
@@ -222,8 +228,10 @@ def test_status_before_and_after_a_run(tmp_path: Path, fake_providers: None) -> 
         "hypotheses",
         "tasks",
         "model_calls",
+        "non_eu_processing",
     }
     assert before["run"]["status"] == "draft"
+    assert before["non_eu_processing"] == []
     assert before["leaderboard"] == []
     assert {line["limit"] for line in before["budget"]} == {"tokens", "iterations"}
 

@@ -193,6 +193,7 @@ class Supervisor:
             recorder=self._recorder(state, task_id),
             run_id=run_id,
             task_id=task_id,
+            region_policy=self.registry.region_policy,
         )
 
     def _recorder(self, state: _RunState | None, task_id: str | None) -> CallRecorder:
@@ -246,6 +247,7 @@ class Supervisor:
                 recorder=self._recorder(state, task_id),
                 run_id=state.run.id if state is not None else None,
                 task_id=task_id,
+                region_policy=self.registry.region_policy,
             )
             return EmbeddingSimilarity(client)
         return TfidfSimilarity()
@@ -265,7 +267,7 @@ class Supervisor:
         if goal.safety_verdict != SafetyVerdict.ALLOWED:
             raise GoalRefusedError(goal.safety_reason or "goal has not passed the safety screen")
         config = run_configuration(goal, app, budget, **overrides)
-        check_capabilities(config)
+        check_capabilities(config, self.registry.region_policy)
         llm = self.llm(config, AgentName.SUPERVISOR)
         prompt = load_prompt("supervisor_plan")
         result = await llm.structured(
@@ -288,7 +290,7 @@ class Supervisor:
             raise GoalRefusedError(goal.safety_reason or "goal refused")
         if run.status in (RunStatus.COMPLETED, RunStatus.REFUSED):
             return run
-        plans = check_capabilities(run.config)
+        plans = check_capabilities(run.config, self.registry.region_policy)
         run.transition(RunStatus.RUNNING)
         run.stop_reason = None
         self.memory.put(run)
