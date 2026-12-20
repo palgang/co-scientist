@@ -25,6 +25,11 @@ test('a failed poll keeps the view and polls again; only an expired session repl
   assert.equal(r.onLoadError(new TypeError('Failed to fetch'), true), 'keep');
   assert.equal(r.onLoadError(new SessionExpired(), true), 'replace');
   assert.equal(r.onLoadError(failure, false), 'replace');
+  // Permanent refusals are shown rather than retried every few seconds.
+  assert.equal(r.onLoadError(new ApiError(404, 'not_found', 'This run no longer exists'), true), 'replace');
+  assert.equal(r.onLoadError(new ApiError(403, 'forbidden', 'Not on the team'), true), 'replace');
+  assert.equal(r.onLoadError(new ApiError(429, 'rate_limited', 'Slow down'), true), 'keep');
+  assert.equal(r.onLoadError(new ApiError(408, 'timeout', 'Timed out'), true), 'keep');
 });
 
 test('a form cannot be sent again while its request runs', async () => {

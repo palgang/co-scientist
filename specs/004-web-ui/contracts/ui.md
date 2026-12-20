@@ -22,7 +22,8 @@ Rules:
 - `401` or an IAP redirect: "Your session expired" with a link that reloads the view.
 - `404` on a run: "This run no longer exists" (deleted meanwhile).
 - Lists over 50 rows are paginated.
-- A failed background refresh keeps the view on screen, says so in the live region and tries again
-  at the next interval; only an expired session replaces the view.
+- A background refresh that fails transiently (network, timeout, rate limit, server error) keeps the
+  view on screen, says so in the live region and tries again at the next interval. A permanent
+  refusal (expired session, lost access, deleted run) replaces the view with its message.
 - A form or control sends one request at a time: a second submit while the first runs is ignored.
 - A malformed link opens its view with the text as given; the API then answers "not found".

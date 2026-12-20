@@ -138,8 +138,12 @@ async function submit(form) {
     }
     return;
   }
-  const { action, payload } = r.steerRequest(kind, f);
-  await act(api.steer(rt.id, action, payload), rt, 'Sent. The run applies it at its next step.', f);
+  // steerRequest runs inside the promise, so a malformed form is shown like a refused request.
+  const send = Promise.resolve().then(() => {
+    const { action, payload } = r.steerRequest(kind, f);
+    return api.steer(rt.id, action, payload);
+  });
+  await act(send, rt, 'Sent. The run applies it at its next step.', f);
 }
 
 document.addEventListener('submit', async (ev) => {

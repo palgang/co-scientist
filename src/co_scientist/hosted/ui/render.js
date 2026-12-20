@@ -368,10 +368,15 @@ export function parseRoute(hash) {
 }
 
 // What a failed load does to the page: a background poll keeps the view the member is reading
-// and tries again, unless the session expired; a load the member asked for shows the error.
+// and tries again after a transient failure (network, timeout, rate limit, server error). A
+// permanent refusal (the run was deleted, access was lost, the session expired) and any load the
+// member asked for show the error instead.
 export function onLoadError(err, quiet) {
+  if (!quiet) return 'replace';
+  const status = err && typeof err.status === 'number' ? err.status : 0;
   if (err && err.code === 'session_expired') return 'replace';
-  return quiet ? 'keep' : 'replace';
+  const transient = status === 0 || status === 408 || status === 429 || status >= 500;
+  return transient ? 'keep' : 'replace';
 }
 
 // Runs one request per form at a time: a second submit while the first runs is ignored.
