@@ -10,6 +10,8 @@ let me = null;
 let timer = null;
 let generation = 0;
 const once = r.submitGuard();
+// A refused request's error and typed values, kept on screen across background refreshes.
+let sticky = {};
 
 function toDom(node) {
   if (typeof node === 'string') return document.createTextNode(node);
@@ -71,6 +73,8 @@ function schedule(rt) {
 
 async function render(rt = route(), extra = {}, quiet = false) {
   const mine = quiet ? generation : ++generation;
+  if (quiet) extra = sticky;
+  else sticky = extra.error ? { error: extra.error, values: extra.values } : {};
   clearTimeout(timer);
   if (!quiet) announce('Loading…');
   const slow = quiet ? null : setTimeout(() => announce('Starting the service, this can take a few seconds…'), 1500);
@@ -103,13 +107,14 @@ function fields(form) {
   return Object.fromEntries(new FormData(form).entries());
 }
 
-async function act(promise, rt, notice) {
+// `values` refills the form when the request is refused, so typed text is not lost.
+async function act(promise, rt, notice, values = {}) {
   try {
     await promise;
     await render(rt, { notice });
     announce(notice);
   } catch (err) {
-    await render(rt, { error: err });
+    await render(rt, { error: err, values });
   }
 }
 
@@ -134,7 +139,7 @@ async function submit(form) {
     return;
   }
   const { action, payload } = r.steerRequest(kind, f);
-  await act(api.steer(rt.id, action, payload), rt, 'Sent. The run applies it at its next step.');
+  await act(api.steer(rt.id, action, payload), rt, 'Sent. The run applies it at its next step.', f);
 }
 
 document.addEventListener('submit', async (ev) => {

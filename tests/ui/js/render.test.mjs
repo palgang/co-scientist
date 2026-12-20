@@ -144,3 +144,17 @@ test('exports link to the API files', () => {
   const links = all(node, (n) => n.tag === 'a' && n.attrs.download !== undefined).map((a) => a.attrs.href);
   assert.deepEqual(links, ['/api/runs/hr_1/export?format=md', '/api/runs/hr_1/export?format=json']);
 });
+
+test('a refused steering request keeps what the member typed', () => {
+  const run = r.runView({ me: ANN, detail: { meta: meta(), status }, rows, values: { title: 'T', summary: 'My idea', rationale: 'Because' } });
+  const field = (node, name) => all(node, (n) => n.attrs && n.attrs.name === name)[0];
+  assert.equal(text(field(run, 'summary')), 'My idea');
+  assert.equal(text(field(run, 'rationale')), 'Because');
+  assert.equal(field(run, 'title').attrs.value, 'T');
+
+  const hyp = r.hypothesisView({ me: ANN, meta: meta(), detail, tournament, rows, values: { critique: 'A long review', verdict: 'fail', novelty: '4' } });
+  assert.equal(text(field(hyp, 'critique')), 'A long review');
+  assert.equal(field(hyp, 'novelty').attrs.value, '4');
+  const chosen = all(field(hyp, 'verdict'), (n) => n.tag === 'option' && n.attrs.selected).map(text);
+  assert.deepEqual(chosen, ['fail']);
+});

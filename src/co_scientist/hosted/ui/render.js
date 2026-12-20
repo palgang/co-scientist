@@ -214,7 +214,7 @@ function hypothesisRows(id, list) {
     h('td', null, x.status), h('td', null, x.author)));
 }
 
-export function runView({ me, detail, rows = [], page = 1, error = null, notice = null }) {
+export function runView({ me, detail, rows = [], page = 1, error = null, notice = null, values = {} }) {
   const m = detail.meta;
   const s = detail.status;
   const c = allowedControls(me, m);
@@ -252,14 +252,14 @@ export function runView({ me, detail, rows = [], page = 1, error = null, notice 
     pager(p.page, p.pages, runHref(m.id)),
     c.steer ? h('details', null, h('summary', null, 'Add your own hypothesis'),
       h('form', { 'data-form': 'add-hypothesis' },
-        h('label', { for: 'h-title' }, 'Title'), h('input', { id: 'h-title', name: 'title' }),
-        h('label', { for: 'h-summary' }, 'Hypothesis'), h('textarea', { id: 'h-summary', name: 'summary', rows: 3, required: true }),
-        h('label', { for: 'h-rationale' }, 'Rationale'), h('textarea', { id: 'h-rationale', name: 'rationale', rows: 3 }),
-        h('label', { for: 'h-experiment' }, 'Proposed experiment'), h('textarea', { id: 'h-experiment', name: 'experiment', rows: 3 }),
+        h('label', { for: 'h-title' }, 'Title'), h('input', { id: 'h-title', name: 'title', value: values.title || undefined }),
+        h('label', { for: 'h-summary' }, 'Hypothesis'), h('textarea', { id: 'h-summary', name: 'summary', rows: 3, required: true }, values.summary || ''),
+        h('label', { for: 'h-rationale' }, 'Rationale'), h('textarea', { id: 'h-rationale', name: 'rationale', rows: 3 }, values.rationale || ''),
+        h('label', { for: 'h-experiment' }, 'Proposed experiment'), h('textarea', { id: 'h-experiment', name: 'experiment', rows: 3 }, values.experiment || ''),
         h('button', { type: 'submit' }, 'Add hypothesis'))) : null);
 }
 
-export function hypothesisView({ me, meta, detail, tournament, rows = [], error = null, notice = null }) {
+export function hypothesisView({ me, meta, detail, tournament, rows = [], error = null, notice = null, values = {} }) {
   const x = detail.hypothesis;
   const titles = new Map(rows.map((y) => [y.id, y.title || y.summary]));
   const name = (id) => titles.get(id) || id;
@@ -307,10 +307,10 @@ export function hypothesisView({ me, meta, detail, tournament, rows = [], error 
       h('form', { 'data-form': 'add-review' },
         h('input', { type: 'hidden', name: 'hypothesis_id', value: x.id }),
         h('label', { for: 'verdict' }, 'Verdict'),
-        h('select', { id: 'verdict', name: 'verdict' }, ['pass', 'fail', 'unsafe'].map((v) => h('option', { value: v }, v))),
-        h('label', { for: 'critique' }, 'Critique'), h('textarea', { id: 'critique', name: 'critique', rows: 4, required: true }),
+        h('select', { id: 'verdict', name: 'verdict' }, ['pass', 'fail', 'unsafe'].map((v) => h('option', { value: v, selected: values.verdict === v }, v))),
+        h('label', { for: 'critique' }, 'Critique'), h('textarea', { id: 'critique', name: 'critique', rows: 4, required: true }, values.critique || ''),
         h('fieldset', null, h('legend', null, 'Scores (1-5, optional)'),
-          CRITERIA.map((k) => [h('label', { for: `score-${k}` }, k), h('input', { id: `score-${k}`, name: k, type: 'number', min: '1', max: '5' })])),
+          CRITERIA.map((k) => [h('label', { for: `score-${k}` }, k), h('input', { id: `score-${k}`, name: k, type: 'number', min: '1', max: '5', value: values[k] || undefined })])),
         h('button', { type: 'submit' }, 'Add review'))) : null);
 }
 
