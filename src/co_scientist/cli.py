@@ -15,7 +15,7 @@ from pydantic import BaseModel, ValidationError
 from rich.console import Console
 from rich.table import Table
 
-from co_scientist import export, steering
+from co_scientist import export, steering, views
 from co_scientist.config import AppConfig, ConfigError, apply_overrides
 from co_scientist.memory.store import NotFoundError
 from co_scientist.models.base import AgentName
@@ -23,10 +23,9 @@ from co_scientist.models.control import RunControl
 from co_scientist.models.goal import Attachment, ResearchGoal, SafetyVerdict
 from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus, ScientistMark
 from co_scientist.models.model_config import ModelKind, ModelSettings
-from co_scientist.models.review import Review, ReviewVerdict
+from co_scientist.models.review import ReviewVerdict
 from co_scientist.models.run import Budget, Run, RunStatus
-from co_scientist.models.telemetry import AgentTask, ModelCallRecord, SourceRecord, TaskStatus
-from co_scientist.models.tournament import TournamentMatch
+from co_scientist.models.telemetry import AgentTask, ModelCallRecord, TaskStatus
 from co_scientist.providers.base import Message, ProviderError
 from co_scientist.providers.region_policy import RegionPolicyError, classify, policy_problems
 from co_scientist.providers.registry import (
@@ -56,6 +55,8 @@ app.add_typer(goal_app, name="goal")
 app.add_typer(run_app, name="run")
 app.add_typer(hyp_app, name="hypotheses")
 app.add_typer(review_app, name="review")
+hosted_app = typer.Typer(help="Team deployment: the API service and run workers (specs/003).")
+app.add_typer(hosted_app, name="hosted")
 
 console = Console()
 err_console = Console(stderr=True)
@@ -516,50 +517,10 @@ def status_cmd(
         row[task.status.value] += 1
     calls = ws.memory.list(ModelCallRecord, run_id=run.id)
     non_eu = export.non_eu_processing(calls)
-    budget = _budget_view(run)
+    budget = views.budget_view(run)
 
     if state.json_output:
-        emit(
-            {
-                "run": {
-                    "id": run.id,
-                    "status": run.status.value,
-                    "iteration": run.iteration,
-                    "stop_reason": run.stop_reason.value if run.stop_reason else None,
-                    "status_message": run.status_message,
-                },
-                "budget": budget,
-                "leaderboard": [
-                    {
-                        "rank": i + 1,
-                        "id": h.id,
-                        "elo": round(h.elo, 1) if h.elo is not None else None,
-                        "matches": h.matches_played,
-                        "author": h.author.value,
-                        "scientist_mark": h.scientist_mark.value,
-                        "title": h.title or h.summary[:80],
-                    }
-                    for i, h in enumerate(leaders)
-                ],
-                "hypotheses": {
-                    s.value: sum(1 for h in hyps if h.status == s) for s in HypothesisStatus
-                },
-                "tasks": per_agent,
-                "model_calls": {
-                    "total": len(calls),
-                    "failed": sum(1 for c in calls if c.error),
-                    "unknown_cost": run.usage.cost_unknown_calls,
-                    # Per agent, so that where the calls went is visible: an agent configured to
-                    # judge similarity with its model, for one, costs more calls than it looks.
-                    "by_agent": {
-                        agent.value: n
-                        for agent in AgentName
-                        if (n := sum(1 for c in calls if c.agent == agent))
-                    },
-                },
-                "non_eu_processing": non_eu,
-            }
-        )
+        emit(views.status_payload(ws.memory, run, top))
         return
 
     console.rule(f"Run {run.id} [{run.status.value}]")
@@ -607,32 +568,6 @@ def status_cmd(
             f"  [yellow]non-EU processing: {route['model']} at {route['location']} "
             f"({route['calls']} calls)[/yellow]"
         )
-
-
-def _budget_view(run: Run) -> list[dict[str, str]]:
-    """Each configured limit with what is used and what is left."""
-    usage, budget = run.usage, run.config.budget
-    rows: list[dict[str, str]] = []
-
-    def add(name: str, used: float, limit: float | None, fmt: str) -> None:
-        if limit is None:
-            return
-        left = max(0.0, limit - used)
-        rows.append(
-            {
-                "limit": name,
-                "used": fmt.format(used),
-                "left": fmt.format(left),
-                "total": fmt.format(limit),
-                "fraction_used": f"{min(1.0, used / limit):.2f}" if limit else "1.00",
-            }
-        )
-
-    add("tokens", usage.tokens, budget.max_tokens, "{:.0f}")
-    add("cost (USD)", usage.cost_usd, budget.max_cost_usd, "{:.2f}")
-    add("wall clock (s)", usage.elapsed_s, budget.max_wall_clock_s, "{:.0f}")
-    add("iterations", run.iteration, budget.max_iterations, "{:.0f}")
-    return rows
 
 
 # steering ---------------------------------------------------------------------
@@ -764,15 +699,6 @@ def review_add(
 
 
 # hypotheses -------------------------------------------------------------------
-def _ranked(memory: Any, run_id: str, include_all: bool) -> list[Hypothesis]:
-    hyps = memory.list(Hypothesis, run_id=run_id)
-    ranked = sorted(
-        (h for h in hyps if h.status == HypothesisStatus.RANKED),
-        key=lambda h: (-(h.elo or 0.0), h.id),
-    )
-    if include_all:
-        ranked += [h for h in hyps if h.status != HypothesisStatus.RANKED]
-    return ranked
 
 
 @hyp_app.command("list")
@@ -784,21 +710,7 @@ def hypotheses_list(
 ) -> None:
     """Ranked hypotheses for a run."""
     ws = open_workspace()
-    hyps = _ranked(ws.memory, run_id, include_all)
-    rows: list[dict[str, Any]] = [
-        {
-            "rank": i + 1 if h.status == HypothesisStatus.RANKED else None,
-            "id": h.id,
-            "elo": round(h.elo, 1) if h.elo is not None else None,
-            "matches": h.matches_played,
-            "status": h.status.value,
-            "author": h.author.value,
-            "title": h.title,
-            "summary": h.summary,
-            "status_reason": h.status_reason,
-        }
-        for i, h in enumerate(hyps)
-    ]
+    rows = views.hypothesis_rows(views.ranked(ws.memory, run_id, include_all))
     if state.json_output:
         emit(rows)
         return
@@ -823,22 +735,11 @@ def hypotheses_show(hypothesis_id: str) -> None:
         h = ws.memory.get(Hypothesis, hypothesis_id)
     except NotFoundError as exc:
         fail(str(exc))
-    reviews = [r for r in ws.memory.list(Review, run_id=h.run_id) if r.hypothesis_id == h.id]
-    matches = [
-        m for m in ws.memory.list(TournamentMatch, run_id=h.run_id) if h.id in (m.a_id, m.b_id)
-    ]
-    sources = [s for s in (ws.memory.find(SourceRecord, sid) for sid in h.citations) if s]
-    elo_history = [m.elo_after[0] if m.a_id == h.id else m.elo_after[1] for m in matches]
+    detail = views.hypothesis_detail(ws.memory, h)
+    reviews, matches, sources = detail.reviews, detail.matches, detail.sources
+    elo_history = detail.elo_history
     if state.json_output:
-        emit(
-            {
-                "hypothesis": h.model_dump(mode="json"),
-                "reviews": [r.model_dump(mode="json") for r in reviews],
-                "matches": [m.model_dump(mode="json") for m in matches],
-                "elo_history": elo_history,
-                "sources": [s.model_dump(mode="json") for s in sources],
-            }
-        )
+        emit(detail.payload())
         return
     console.rule(h.title or h.id)
     console.print(
@@ -901,5 +802,78 @@ def export_run(
         console.print(str(path))
 
 
+# hosted -----------------------------------------------------------------------
+def _hosted_config_args() -> list[str]:
+    return ["--config", str(state.config_path)] if state.config_path else []
+
+
+@hosted_app.command("serve")
+def hosted_serve(
+    host: Annotated[str, typer.Option(help="Interface to listen on.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(envvar="PORT", help="Port to listen on.")] = 8080,
+) -> None:
+    """Serve the team API (configured by CO_SCIENTIST_* environment variables)."""
+    try:
+        import uvicorn
+
+        from co_scientist.hosted.runtime import app_from_env
+    except ImportError:
+        fail("the team API needs the `hosted` extra: uv sync --extra hosted")
+    try:
+        api = app_from_env(extra_args=_hosted_config_args())
+    except (ConfigError, ValueError) as exc:
+        fail(str(exc))
+    uvicorn.run(api, host=host, port=port, log_level="info", proxy_headers=True)  # pragma: no cover
+
+
+@hosted_app.command("worker")
+def hosted_worker(
+    run_id: Annotated[
+        str | None, typer.Argument(help="The hosted run (default: CO_SCIENTIST_RUN_ID).")
+    ] = None,
+) -> None:
+    """Work on one hosted run for one segment, then exit (a Cloud Run job execution)."""
+    import logging
+    import os
+
+    from co_scientist.hosted import runtime
+    from co_scientist.hosted.launcher import RUN_ID_ENV
+    from co_scientist.hosted.team import RunNotFound
+    from co_scientist.hosted.worker import Worker, WorkerOptions
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    run_id = run_id or os.environ.get(RUN_ID_ENV, "")
+    if not run_id:
+        fail(f"no run given (argument or {RUN_ID_ENV})")
+    try:
+        team = runtime.team_from_env()
+        config = runtime.deployment_config(team, state.config_path)
+        launcher = runtime.launcher_from_env(extra_args=_hosted_config_args())
+    except (ConfigError, ValueError) as exc:
+        fail(str(exc))
+    execution = os.environ.get("CLOUD_RUN_EXECUTION") or f"local-{os.getpid()}"
+    worker = Worker(
+        team,
+        config,
+        launcher,
+        runtime.workdir_from_env() / "worker",
+        options=WorkerOptions(execution=execution),
+    )
+    try:
+        meta = asyncio.run(worker.run_segment(run_id))
+    except RunNotFound:
+        fail(f"no hosted run {run_id}")
+    except Exception as exc:  # recorded on the run by the worker; the job reports the failure
+        fail(f"segment failed: {type(exc).__name__}: {exc}", EXIT_INTERNAL)
+    if state.json_output:
+        emit(meta)
+    else:
+        console.print(f"{meta.id}: {meta.state.value} ({meta.status_message})")
+
+
 def entrypoint() -> None:  # pragma: no cover
     sys.exit(app())
+
+
+if __name__ == "__main__":  # pragma: no cover
+    entrypoint()

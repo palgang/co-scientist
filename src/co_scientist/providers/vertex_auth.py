@@ -9,6 +9,7 @@ workstation), refreshed when it expires, and only ever placed in a request heade
 from __future__ import annotations
 
 import asyncio
+import threading
 from typing import Any, Protocol
 
 from co_scientist.models.model_config import ModelProfile
@@ -50,6 +51,7 @@ class GoogleTokenSource:
 
     def __init__(self, credentials: Any | None = None) -> None:
         self._credentials = credentials
+        self._lock = threading.Lock()
 
     def __repr__(self) -> str:
         return "GoogleTokenSource(<application default credentials>)"
@@ -82,16 +84,22 @@ class GoogleTokenSource:
         credentials.refresh(google.auth.transport.requests.Request())
 
     async def token(self) -> str:
-        if self._credentials is None:
-            self._credentials = self._load()
-        if not getattr(self._credentials, "valid", False) or not self._credentials.token:
-            try:
-                await asyncio.to_thread(self._refresh, self._credentials)
-            except ProviderError:
-                raise
-            except Exception as exc:
-                # The message of a refresh failure names the problem, never the token.
-                raise ProviderError(
-                    f"could not refresh Google credentials: {type(exc).__name__}", retryable=True
-                ) from exc
-        return str(self._credentials.token)
+        return await asyncio.to_thread(self.token_sync)
+
+    def token_sync(self) -> str:
+        """The same, for synchronous callers (the hosted deployment's cloud API clients)."""
+        with self._lock:
+            if self._credentials is None:
+                self._credentials = self._load()
+            if not getattr(self._credentials, "valid", False) or not self._credentials.token:
+                try:
+                    self._refresh(self._credentials)
+                except ProviderError:
+                    raise
+                except Exception as exc:
+                    # The message of a refresh failure names the problem, never the token.
+                    raise ProviderError(
+                        f"could not refresh Google credentials: {type(exc).__name__}",
+                        retryable=True,
+                    ) from exc
+            return str(self._credentials.token)

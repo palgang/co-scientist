@@ -1,0 +1,337 @@
+"""The team's HTTP API (specs/003 contracts/api.md).
+
+The API reads runs from their latest workspace snapshot and writes only hosted records: run
+metadata, steering requests in a run's inbox, and team settings. It never calls a model: every
+model call happens in a worker, behind the safety screen (FR-B05).
+"""
+
+from collections.abc import Callable, Mapping
+from typing import Annotated, Any, Literal
+
+from fastapi import Depends, FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from co_scientist import export, views
+from co_scientist.hosted.access import Action, Identity, allowed, role_of
+from co_scientist.hosted.identity import Unauthenticated
+from co_scientist.hosted.launcher import Launcher
+from co_scientist.hosted.records import (
+    ACTIVE,
+    FINAL,
+    HostedState,
+    RunMeta,
+    SteeringRequest,
+    TeamSettings,
+)
+from co_scientist.hosted.snapshot import SnapshotCache
+from co_scientist.hosted.team import RunNotFound, Team
+from co_scientist.memory.sqlite_store import SQLiteMemory
+from co_scientist.memory.store import NotFoundError
+from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
+from co_scientist.models.run import Budget, Run
+from co_scientist.models.tournament import Cluster, TournamentMatch, current_clusters
+
+IdentityResolver = Callable[[Mapping[str, str]], Identity]
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, code: str, message: str, **extra: Any) -> None:
+        super().__init__(message)
+        self.status, self.code, self.message, self.extra = status, code, message, extra
+
+
+class NewRun(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    goal: str = Field(min_length=1)
+    constraints: list[str] = Field(default_factory=list)
+    preferences: list[str] = Field(default_factory=list)
+    seed_hypotheses: list[str] = Field(default_factory=list)
+    budget: Budget | None = None
+
+
+class Steer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["add_hypothesis", "add_review", "mark"]
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+# As in the CLI: completed, refused, failed and deleted runs take no more steering.
+NOT_STEERABLE = FINAL
+
+
+def create_app(
+    team: Team,
+    launcher: Launcher,
+    identity: IdentityResolver,
+    cache: SnapshotCache,
+) -> FastAPI:
+    app = FastAPI(title="Co-Scientist team API", version="1")
+
+    @app.exception_handler(ApiError)
+    async def api_error(_: Request, exc: ApiError) -> JSONResponse:
+        return JSONResponse(
+            {"error": exc.code, "message": exc.message, **exc.extra}, status_code=exc.status
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_body(_: Request, exc: RequestValidationError) -> JSONResponse:
+        first = exc.errors()[0] if exc.errors() else {}
+        where = ".".join(str(p) for p in first.get("loc", ()))
+        message = f"{where}: {first.get('msg', 'invalid request')}" if where else "invalid request"
+        return JSONResponse({"error": "invalid_body", "message": message}, status_code=422)
+
+    def caller(request: Request) -> Identity:
+        try:
+            return identity(request.headers)
+        except Unauthenticated as exc:
+            raise ApiError(401, "unauthenticated", str(exc)) from exc
+
+    Caller = Annotated[Identity, Depends(caller)]
+
+    # helpers ----------------------------------------------------------------------
+    def find_run(run_id: str) -> RunMeta:
+        try:
+            meta = team.get_run(run_id)
+        except (RunNotFound, ValueError) as exc:
+            raise ApiError(404, "not_found", f"no run {run_id}") from exc
+        if meta.state == HostedState.DELETED:
+            raise ApiError(404, "not_found", f"run {run_id} was deleted")
+        return meta
+
+    def may_change(who: Identity, meta: RunMeta) -> None:
+        if not allowed(who, Action.CHANGE, team.settings(), meta):
+            raise ApiError(403, "forbidden", "only the run's owner or an administrator may do this")
+
+    def workspace(meta: RunMeta) -> tuple[SQLiteMemory, Run] | None:
+        if meta.run_id is None:
+            return None
+        memory = cache.memory(meta.id)
+        if memory is None:
+            return None
+        try:
+            return memory, memory.get(Run, meta.run_id)
+        except NotFoundError:
+            return None
+
+    def room_for_a_run(settings: TeamSettings) -> None:
+        spend = team.month_spend()
+        if spend.cost_usd >= settings.monthly_cap_usd:
+            raise ApiError(
+                409,
+                "team_cap_reached",
+                f"the team's monthly cap of {settings.monthly_cap_usd:.2f} USD is reached "
+                f"({spend.cost_usd:.2f} USD spent in {spend.month})",
+                cap_usd=settings.monthly_cap_usd,
+                month_spend_usd=round(spend.cost_usd, 4),
+                unpriced_calls=spend.unpriced_calls,
+            )
+        active = [m for m in team.list_runs() if m.state in ACTIVE]
+        if len(active) >= settings.max_concurrent_runs:
+            raise ApiError(
+                409,
+                "too_many_runs",
+                f"{len(active)} runs are active; the team allows {settings.max_concurrent_runs}",
+            )
+
+    def visible(hyps: list[Hypothesis]) -> list[Hypothesis]:
+        return [h for h in hyps if h.status != HypothesisStatus.WITHHELD]
+
+    # routes -------------------------------------------------------------------------
+    @app.get("/api/me")
+    def me(who: Caller) -> dict[str, str]:
+        return {"email": who.email, "role": role_of(who, team.settings()).value}
+
+    @app.get("/api/settings")
+    def get_settings(who: Caller) -> dict[str, Any]:
+        spend = team.month_spend()
+        return {
+            **team.settings().model_dump(mode="json"),
+            "month_spend": {
+                "month": spend.month,
+                "cost_usd": round(spend.cost_usd, 4),
+                "unpriced_calls": spend.unpriced_calls,
+                "tokens": spend.tokens,
+            },
+        }
+
+    @app.put("/api/settings")
+    def put_settings(who: Caller, body: TeamSettings) -> dict[str, Any]:
+        if not allowed(who, Action.SETTINGS, team.settings()):
+            raise ApiError(403, "forbidden", "only administrators may change team settings")
+        if not body.admins:
+            raise ApiError(422, "invalid_body", "admins: at least one administrator is required")
+        body.admins = sorted({a.strip().lower() for a in body.admins if a.strip()})
+        return team.save_settings(body, who.email).model_dump(mode="json")
+
+    @app.get("/api/runs")
+    def list_runs(who: Caller) -> list[dict[str, Any]]:
+        return [m.model_dump(mode="json") for m in team.list_runs()]
+
+    @app.post("/api/runs", status_code=201)
+    def create_run(who: Caller, body: NewRun) -> dict[str, Any]:
+        settings = team.settings()
+        room_for_a_run(settings)
+        meta = team.create_run(
+            RunMeta(
+                owner=who.email,
+                goal_text=body.goal,
+                constraints=body.constraints,
+                preferences=body.preferences,
+                seed_hypotheses=body.seed_hypotheses,
+                budget=body.budget or settings.default_budget,
+                budget_source="member" if body.budget else "default",
+            )
+        )
+        team.audit(who.email, "run.create", meta.id)
+        launcher.launch(meta.id)
+        return meta.model_dump(mode="json")
+
+    @app.get("/api/runs/{run_id}")
+    def get_run(who: Caller, run_id: str) -> dict[str, Any]:
+        meta = find_run(run_id)
+        ws = workspace(meta)
+        status = views.status_payload(ws[0], ws[1]) if ws else None
+        return {"meta": meta.model_dump(mode="json"), "status": status}
+
+    @app.get("/api/runs/{run_id}/hypotheses")
+    def list_hypotheses(
+        who: Caller, run_id: str, include_all: Annotated[bool, Query(alias="all")] = False
+    ) -> list[dict[str, Any]]:
+        meta = find_run(run_id)
+        ws = workspace(meta)
+        if ws is None:
+            return []
+        return views.hypothesis_rows(visible(views.ranked(ws[0], ws[1].id, include_all)))
+
+    @app.get("/api/runs/{run_id}/hypotheses/{hypothesis_id}")
+    def show_hypothesis(who: Caller, run_id: str, hypothesis_id: str) -> dict[str, Any]:
+        meta = find_run(run_id)
+        ws = workspace(meta)
+        h = ws[0].find(Hypothesis, hypothesis_id) if ws else None
+        if ws is None or h is None or h.run_id != ws[1].id or h.status == HypothesisStatus.WITHHELD:
+            raise ApiError(404, "not_found", f"no hypothesis {hypothesis_id} in run {run_id}")
+        return views.hypothesis_detail(ws[0], h).payload()
+
+    @app.get("/api/runs/{run_id}/tournament")
+    def tournament(who: Caller, run_id: str) -> dict[str, Any]:
+        meta = find_run(run_id)
+        ws = workspace(meta)
+        if ws is None:
+            return {"matches": [], "elo_history": {}, "clusters": []}
+        memory, run = ws
+        hyps = memory.list(Hypothesis, run_id=run.id)
+        shown = {h.id for h in visible(hyps)}
+        matches = sorted(
+            (
+                m
+                for m in memory.list(TournamentMatch, run_id=run.id)
+                if m.a_id in shown and m.b_id in shown
+            ),
+            key=lambda m: (m.created_at, m.id),
+        )
+        history: dict[str, list[list[Any]]] = {}
+        for m in matches:
+            at = m.created_at.isoformat()
+            history.setdefault(m.a_id, []).append([at, round(m.elo_after[0], 1)])
+            history.setdefault(m.b_id, []).append([at, round(m.elo_after[1], 1)])
+        clusters = []
+        for c in current_clusters(memory.list(Cluster, run_id=run.id), hyps):
+            members = [i for i in c.member_ids if i in shown]
+            if members:
+                clusters.append({"id": c.id, "label": c.label, "member_ids": members})
+        return {
+            "matches": [m.model_dump(mode="json") for m in matches],
+            "elo_history": history,
+            "clusters": clusters,
+        }
+
+    @app.get("/api/runs/{run_id}/export")
+    def export_run(who: Caller, run_id: str, format: Literal["md", "json"] = "md") -> Response:
+        meta = find_run(run_id)
+        ws = workspace(meta)
+        if ws is None:
+            raise ApiError(409, "not_planned", "the run has no results yet")
+        data = export.collect(ws[0], ws[1].id)
+        if format == "json":
+            text, media = export.to_json(data), "application/json"
+        else:
+            text, media = export.to_markdown(data), "text/markdown; charset=utf-8"
+        name = f"{meta.id}.{format}"
+        return Response(
+            text,
+            media_type=media,
+            headers={"content-disposition": f'attachment; filename="{name}"'},
+        )
+
+    @app.post("/api/runs/{run_id}/steer", status_code=202)
+    def steer(who: Caller, run_id: str, body: Steer) -> dict[str, Any]:
+        meta = find_run(run_id)
+        may_change(who, meta)
+        if meta.state in NOT_STEERABLE:
+            raise ApiError(409, "not_steerable", f"the run is {meta.state.value}")
+        request = team.send(
+            SteeringRequest(
+                run_id=meta.id, actor=who.email, action=body.action, payload=body.payload
+            )
+        )
+        if meta.state not in ACTIVE:
+            launcher.launch(meta.id)  # a short worker applies it to the stopped run's workspace
+        return request.model_dump(mode="json")
+
+    @app.post("/api/runs/{run_id}/pause", status_code=202)
+    def pause(who: Caller, run_id: str) -> dict[str, Any]:
+        meta = find_run(run_id)
+        may_change(who, meta)
+        if meta.state not in ACTIVE:
+            raise ApiError(409, "not_running", f"the run is {meta.state.value}")
+
+        def hold(m: RunMeta) -> None:
+            if m.state in (HostedState.QUEUED, HostedState.BETWEEN_SEGMENTS):
+                m.state, m.status_message = HostedState.PAUSED, "paused by its owner"
+
+        meta = team.update_run(meta.id, hold)
+        if meta.state == HostedState.RUNNING:
+            team.send(SteeringRequest(run_id=meta.id, actor=who.email, action="pause"))
+        team.audit(who.email, "run.pause", meta.id)
+        return meta.model_dump(mode="json")
+
+    @app.post("/api/runs/{run_id}/resume", status_code=202)
+    def resume(who: Caller, run_id: str) -> dict[str, Any]:
+        meta = find_run(run_id)
+        may_change(who, meta)
+        if meta.state not in (HostedState.PAUSED, HostedState.STOPPED):
+            raise ApiError(409, "not_resumable", f"the run is {meta.state.value}")
+        room_for_a_run(team.settings())
+
+        def requeue(m: RunMeta) -> None:
+            if m.state in (HostedState.PAUSED, HostedState.STOPPED):
+                m.state, m.status_message = HostedState.QUEUED, "queued to resume"
+                m.consecutive_failures = 0
+
+        meta = team.update_run(meta.id, requeue)
+        if meta.state != HostedState.QUEUED:
+            raise ApiError(409, "not_resumable", f"the run is {meta.state.value}")
+        team.audit(who.email, "run.resume", meta.id)
+        launcher.launch(meta.id)
+        return meta.model_dump(mode="json")
+
+    @app.delete("/api/runs/{run_id}", status_code=204)
+    def delete(who: Caller, run_id: str) -> Response:
+        meta = find_run(run_id)
+        may_change(who, meta)
+        was = meta.state
+
+        def tombstone(m: RunMeta) -> None:
+            m.state, m.status_message = HostedState.DELETED, f"deleted by {who.email}"
+
+        team.update_run(meta.id, tombstone)
+        team.audit(who.email, "run.delete", meta.id)
+        if was != HostedState.RUNNING:
+            team.delete_run_data(meta.id)  # a running worker removes it at its next check
+        return Response(status_code=204)
+
+    return app
