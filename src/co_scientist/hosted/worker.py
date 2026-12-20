@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -84,6 +85,9 @@ class _Segment:
     last_cap_check: float = 0.0
     others_spent: float = 0.0
     steering_errors: list[str] = field(default_factory=list)
+    # Serialises lease and snapshot writes. Cancelling the ticker does not stop a call it runs in
+    # a thread, so the segment's own release and final upload wait for one still in flight.
+    io: threading.Lock = field(default_factory=threading.Lock)
 
 
 def month_spend_of(memory: SQLiteMemory, month: str) -> MonthSpend:
@@ -160,7 +164,8 @@ class Worker:
             continue_run = self._record_failure(seg, exc)
             raise
         finally:
-            lease.release()
+            with seg.io:
+                lease.release()
             memory.close()
             # Only after the lease is released, so the next segment can take it at once.
             if continue_run:
@@ -273,7 +278,7 @@ class Worker:
     async def _tick_once(self, seg: _Segment, deadline: float, cap: float) -> None:
         # Bucket calls run in a thread so they do not stall the supervisor's model calls. The
         # workspace itself is only touched on this thread: its SQLite connection is not shared.
-        await asyncio.to_thread(seg.lease.renew)
+        await asyncio.to_thread(self._renew, seg)
         self._apply_inbox(seg)
         now = self.options.clock()
         if now >= deadline:
@@ -366,12 +371,17 @@ class Worker:
         self._upload(seg)
         self._after_upload(seg)
 
+    def _renew(self, seg: _Segment) -> None:
+        with seg.io:
+            seg.lease.renew()
+
     def _upload(self, seg: _Segment) -> None:
         """Upload a snapshot; it reads the database through its own connection."""
         if seg.lost:
             return
         try:
-            seg.writer.upload(seg.db_path)
+            with seg.io:
+                seg.writer.upload(seg.db_path)
         except PreconditionFailed as exc:
             seg.lost = True
             raise LeaseLost("snapshot was written by another worker") from exc
