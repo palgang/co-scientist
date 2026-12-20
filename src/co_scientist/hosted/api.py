@@ -32,6 +32,7 @@ from co_scientist.memory.sqlite_store import SQLiteMemory
 from co_scientist.memory.store import NotFoundError
 from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
 from co_scientist.models.run import Budget, Run
+from co_scientist.models.telemetry import SourceRecord
 from co_scientist.models.tournament import Cluster, TournamentMatch, current_clusters
 
 IdentityResolver = Callable[[Mapping[str, str]], Identity]
@@ -282,6 +283,18 @@ def create_app(
             "elo_history": history,
             "clusters": clusters,
         }
+
+    @app.get("/api/runs/{run_id}/sources")
+    def sources(who: Caller, run_id: str) -> list[dict[str, str]]:
+        """Every source retrieved during the run, to show ids in text as titles (specs/005)."""
+        meta = find_run(run_id)
+        ws = workspace(meta)
+        if ws is None:
+            return []
+        return [
+            {"id": s.id, "title": s.title, "url": s.url}
+            for s in ws[0].list(SourceRecord, run_id=ws[1].id)
+        ]
 
     @app.get("/api/runs/{run_id}/export")
     def export_run(who: Caller, run_id: str, format: Literal["md", "json"] = "md") -> Response:

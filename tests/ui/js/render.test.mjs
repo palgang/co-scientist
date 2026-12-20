@@ -158,3 +158,76 @@ test('a refused steering request keeps what the member typed', () => {
   const chosen = all(field(hyp, 'verdict'), (n) => n.tag === 'option' && n.attrs.selected).map(text);
   assert.deepEqual(chosen, ['fail']);
 });
+
+// Readable references and directions (specs/005 T005).
+const KNOWN = 'src_01MAACCX7354QGMXHMMC71XKSV';
+const UNTITLED = 'src_01MAACCZ4PKCQWA6ZPC96X4NHE';
+const ODD = 'src_01MAACFTBHA1HYXYX8Y167M9GX';
+const UNKNOWN = 'src_01MAACFTBHPEKX7RMG8NGKVVRY';
+const runSources = [
+  { id: KNOWN, title: 'Root paper', url: 'https://doi.org/10.1/x' },
+  { id: UNTITLED, title: '', url: 'https://example.org/b' },
+  { id: ODD, title: 'Odd source', url: 'javascript:alert(1)' },
+];
+const withIds = {
+  ...detail,
+  hypothesis: {
+    ...detail.hypothesis,
+    title: `Suberin per ${KNOWN}`,
+    summary: `Suberin shifts uptake [${KNOWN}, ${UNTITLED}].`,
+    rationale: `Assumption 1 (Supported): roots adapt (e.g., ${KNOWN}, ${UNKNOWN}).`,
+    experiment: `Measure flux as in ${ODD}.`,
+  },
+  reviews: [{ ...detail.reviews[0], critique: `Grounded in ${KNOWN}` }],
+  matches: [{ ...detail.matches[0], transcript: `A cited ${UNKNOWN}` }],
+};
+const idRows = rows.map((x, i) => (i === 1 ? { ...x, summary: `Idea from ${KNOWN}` } : x));
+const unlabelled = { ...tournament, clusters: [{ id: 'clu_0', label: 'Root barriers', member_ids: ['hyp_c'] }, { id: 'clu_1', label: ' ', member_ids: ['hyp_a', 'hyp_b'] }] };
+const noIds = (t) => { assert.ok(!/src_|clu_/.test(t), t.match(/.{0,30}(src_|clu_).{0,30}/)?.[0]); };
+
+test('source ids in text become source titles linked to the source, or a placeholder', () => {
+  const nodes = r.sourceText(`see [${KNOWN}, ${UNKNOWN}] and ${ODD}`, runSources);
+  const node = r.h('p', null, nodes);
+  assert.equal(text(node).replace(/\s+/g, ' '), 'see [ Root paper , unavailable source] and Odd source');
+  const links = all(node, (n) => n.tag === 'a');
+  assert.equal(links.length, 1);
+  assert.equal(links[0].attrs.href, 'https://doi.org/10.1/x');
+  assert.equal(links[0].attrs.rel, 'noopener noreferrer');
+  assert.deepEqual(r.sourceText('no ids, src_1 stays', runSources), ['no ids, src_1 stays']);
+  assert.equal(r.plainSources(`from ${UNTITLED} and ${UNKNOWN}`, runSources), 'from https://example.org/b and unavailable source');
+});
+
+test('the hypothesis page shows no source or cluster ids', () => {
+  const node = r.hypothesisView({ me: ANN, meta: meta(), detail: withIds, tournament: unlabelled, rows: idRows, sources: runSources });
+  const t = text(node);
+  noIds(t);
+  for (const expected of ['Suberin per Root paper', 'Root paper', 'https://example.org/b', 'unavailable source', 'Odd source', 'Grounded in', 'A cited unavailable source', 'Unlabelled direction 2 (2 hypotheses)', 'Idea from Root paper']) {
+    assert.ok(t.includes(expected), expected);
+  }
+  const hrefs = all(node, (n) => n.tag === 'a').map((a) => a.attrs.href);
+  assert.ok(hrefs.filter((x) => x === 'https://doi.org/10.1/x').length >= 4, 'inline links agree with the Sources list');
+  assert.ok(!hrefs.some((x) => x.startsWith('javascript:')));
+  // A name inside a link stays plain text: no link inside a link.
+  for (const a of all(node, (n) => n.tag === 'a')) assert.equal(all(a, (n) => n !== a && n.tag === 'a').length, 0);
+});
+
+test('without the run sources an id still never shows', () => {
+  const node = r.hypothesisView({ me: ANN, meta: meta(), detail: withIds, tournament: unlabelled, rows: idRows });
+  noIds(text(node));
+});
+
+test('the run and tournament pages show no source or cluster ids', () => {
+  const titled = idRows.map((x) => ({ ...x, title: '' }));
+  const run = r.runView({ me: ANN, detail: { meta: meta(), status }, rows: titled, sources: runSources });
+  noIds(text(run));
+  assert.ok(text(run).includes('Idea from Root paper'));
+  const tour = r.tournamentView({ meta: meta(), tournament: unlabelled, rows: titled, sources: runSources });
+  noIds(text(tour));
+  for (const expected of ['Root barriers', 'Unlabelled direction 2', 'Idea from Root paper']) assert.ok(text(tour).includes(expected), expected);
+});
+
+test('a research direction is named by its label or its position', () => {
+  assert.equal(r.directionName({ id: 'clu_1', label: 'Root barriers' }, 0), 'Root barriers');
+  assert.equal(r.directionName({ id: 'clu_1', label: '' }, 2), 'Unlabelled direction 3');
+  assert.equal(r.directionName({ id: 'clu_1' }, 0), 'Unlabelled direction 1');
+});
