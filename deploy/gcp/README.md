@@ -40,10 +40,28 @@ All names are in [`env.sh`](env.sh).
 | Cloud Run job | `co-scientist-worker` | run segments (5 h task timeout; segments end after 4 h and continue) |
 | Service account | `co-scientist-api` | bucket objects; starts worker executions |
 | Service account | `co-scientist-worker` | bucket objects; `roles/aiplatform.user`; continues its own runs |
+| Service account | `co-scientist-build` | builds the image: reads Cloud Build source uploads, pushes to the repository, writes build logs |
 | IAM bindings | | IAP service agent may invoke the service; members have `roles/iap.httpsResourceAccessor` |
 
-No keys or secrets are created: both identities use their service accounts. Cloud Build also keeps
-its source uploads in its own `PROJECT_cloudbuild` bucket, which it manages.
+No keys or secrets are created: every identity is a service account. Image sources are uploaded
+to Cloud Build's `PROJECT_cloudbuild` bucket (created if missing); teardown removes the uploads
+but leaves that bucket, which Cloud Build shares with anything else built in the project.
+
+If your Google Cloud organization restricts IAM members to its own domain (the
+`iam.allowedPolicyMemberDomains` policy, on by default for new organizations), `team.sh add` fails
+with "do not belong to a permitted customer" for accounts outside it, such as Gmail addresses. An
+organization policy administrator can allow them for this project only:
+
+```bash
+gcloud services enable orgpolicy.googleapis.com --project my-project
+cat > /tmp/allow-members.yaml <<'EOF'
+name: projects/my-project/policies/iam.allowedPolicyMemberDomains
+spec:
+  rules:
+  - allowAll: true
+EOF
+gcloud org-policies set-policy /tmp/allow-members.yaml
+```
 
 ## Cost at rest
 

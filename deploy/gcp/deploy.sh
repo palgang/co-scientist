@@ -38,17 +38,13 @@ step "Artifact Registry repository $REPO"
 exists gc artifacts repositories describe "$REPO" --location "$REGION" \
   || gc artifacts repositories create "$REPO" --location "$REGION" --repository-format docker
 
-step "Image $IMAGE:$TAG"
-gc builds submit "$ROOT" --region "$REGION" --config "$HERE/cloudbuild.yaml" \
-  --substitutions "_IMAGE=$IMAGE:$TAG"
-
 step "Bucket gs://$BUCKET"
 exists gc storage buckets describe "gs://$BUCKET" \
   || gc storage buckets create "gs://$BUCKET" --location "$REGION" \
        --uniform-bucket-level-access --public-access-prevention
 
 step "Service accounts"
-for sa in "$API_SA" "$WORKER_SA"; do
+for sa in "$API_SA" "$WORKER_SA" "$BUILD_SA"; do
   exists gc iam service-accounts describe "$sa" \
     || gc iam service-accounts create "${sa%%@*}" --display-name "Co-Scientist ${sa%%@*}"
 done
@@ -58,6 +54,21 @@ for sa in "$API_SA" "$WORKER_SA"; do
 done
 gc projects add-iam-policy-binding "$PROJECT" --condition None \
   --member "serviceAccount:$WORKER_SA" --role roles/aiplatform.user >/dev/null
+
+step "Image $IMAGE:$TAG (built as $BUILD_SA)"
+exists gc storage buckets describe "gs://$BUILD_SOURCE_BUCKET" \
+  || gc storage buckets create "gs://$BUILD_SOURCE_BUCKET" --location "$REGION" \
+       --uniform-bucket-level-access --public-access-prevention
+gc storage buckets add-iam-policy-binding "gs://$BUILD_SOURCE_BUCKET" \
+  --member "serviceAccount:$BUILD_SA" --role roles/storage.objectViewer >/dev/null
+gc artifacts repositories add-iam-policy-binding "$REPO" --location "$REGION" \
+  --member "serviceAccount:$BUILD_SA" --role roles/artifactregistry.writer >/dev/null
+gc projects add-iam-policy-binding "$PROJECT" --condition None \
+  --member "serviceAccount:$BUILD_SA" --role roles/logging.logWriter >/dev/null
+gc builds submit "$ROOT" --region "$REGION" --config "$HERE/cloudbuild.yaml" \
+  --service-account "projects/$PROJECT/serviceAccounts/$BUILD_SA" \
+  --gcs-source-staging-dir "gs://$BUILD_SOURCE_BUCKET/source" \
+  --substitutions "_IMAGE=$IMAGE:$TAG"
 
 COMMON_ENV="CO_SCIENTIST_HOSTED_STORE=gs://$BUCKET,CO_SCIENTIST_ADMINS=$ADMINS"
 COMMON_ENV+=",CO_SCIENTIST_WORKER_JOB=projects/$PROJECT/locations/$REGION/jobs/$JOB"

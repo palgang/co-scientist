@@ -17,6 +17,8 @@ JOB="$NAME-worker"                               # Cloud Run job (one execution 
 BUCKET="$PROJECT-$NAME"                          # runs, team settings, audit, spend
 API_SA="$NAME-api@$PROJECT.iam.gserviceaccount.com"
 WORKER_SA="$NAME-worker@$PROJECT.iam.gserviceaccount.com"
+BUILD_SA="$NAME-build@$PROJECT.iam.gserviceaccount.com"   # builds the image (Cloud Build)
+BUILD_SOURCE_BUCKET="${PROJECT}_cloudbuild"              # Cloud Build's own source bucket
 SERVICES=(run.googleapis.com artifactregistry.googleapis.com cloudbuild.googleapis.com
   iap.googleapis.com aiplatform.googleapis.com storage.googleapis.com)
 

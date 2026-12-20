@@ -15,11 +15,15 @@ echo "==> API service $SERVICE";  quietly gc run services delete "$SERVICE" --re
 echo "==> Worker job $JOB";       quietly gc run jobs delete "$JOB" --region "$REGION"
 echo "==> Artifact Registry repository $REPO (images)"
 quietly gc artifacts repositories delete "$REPO" --location "$REGION"
-echo "==> Project role of the worker identity"
+echo "==> Project roles of the worker and build identities"
 quietly gc projects remove-iam-policy-binding "$PROJECT" --condition None \
   --member "serviceAccount:$WORKER_SA" --role roles/aiplatform.user
+quietly gc projects remove-iam-policy-binding "$PROJECT" --condition None \
+  --member "serviceAccount:$BUILD_SA" --role roles/logging.logWriter
+echo "==> Build source uploads"
+quietly gc storage rm --recursive "gs://$BUILD_SOURCE_BUCKET/source"
 echo "==> Service accounts"
-for sa in "$API_SA" "$WORKER_SA"; do quietly gc iam service-accounts delete "$sa"; done
+for sa in "$API_SA" "$WORKER_SA" "$BUILD_SA"; do quietly gc iam service-accounts delete "$sa"; done
 if $DELETE_DATA; then
   echo "==> Bucket gs://$BUCKET and all run data"
   quietly gc storage rm --recursive "gs://$BUCKET"
