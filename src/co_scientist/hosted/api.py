@@ -71,6 +71,8 @@ UI_FILES = {
     "render.js": "text/javascript",
     "styles.css": "text/css",
 }
+# The served paths are fixed here, so a request's name only selects one of them.
+UI_PATHS = {name: (UI_DIR / name, media_type) for name, media_type in UI_FILES.items()}
 UI_HEADERS = {
     "cache-control": "no-cache",
     "content-security-policy": (
@@ -166,9 +168,11 @@ def create_app(
 
     @app.get("/ui/{name}", include_in_schema=False)
     def ui_file(who: Caller, name: str) -> FileResponse:
-        if name not in UI_FILES:
+        served = UI_PATHS.get(name)
+        if served is None:
             raise ApiError(404, "not_found", f"no UI file {name}")
-        return FileResponse(UI_DIR / name, media_type=UI_FILES[name], headers=UI_HEADERS)
+        path, media_type = served
+        return FileResponse(path, media_type=media_type, headers=UI_HEADERS)
 
     # routes -------------------------------------------------------------------------
     @app.get("/api/me")
