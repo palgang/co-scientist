@@ -4,7 +4,8 @@ version = "0.1.0"
 description = "Multi-agent AI research partner: generate, debate and evolve research hypotheses"
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "Apache-2.0" }
+license = "LicenseRef-Proprietary"
+license-files = ["LICENSE"]
 dependencies = [
     "anthropic>=2.21",
     "openai>=1.60",

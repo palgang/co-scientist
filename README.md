@@ -220,3 +220,9 @@ test suite) and the `gitleaks` secret scan. [`docs/development.md`](docs/develop
 explains how CI is set up.
 [`CONTRIBUTING.md`](CONTRIBUTING.md) describes the contribution process, and
 [`CLAUDE.md`](CLAUDE.md) holds the standing instructions for Claude Code.
+
+## Licence
+
+Copyright (c) 2026 palgang. All rights reserved. This repository is publicly visible, but no
+licence is granted: you may not use, copy, modify, distribute or deploy the code without the
+copyright holder's prior written permission. See [`LICENSE`](LICENSE).

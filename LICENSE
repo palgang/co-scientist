@@ -1,0 +1,30 @@
+Co-Scientist
+Copyright (c) 2026 palgang (https://github.com/palgang). All rights reserved.
+
+This software, including its source code, documentation, prompts, specifications,
+configuration and any other material in this repository (the "Software"), is the
+proprietary property of the copyright holder.
+
+No licence is granted. Except as expressly permitted in advance by the copyright
+holder in writing, you may not use, copy, modify, merge, publish, distribute,
+sublicense, sell, deploy, host or make available as a service, or create derivative
+works of the Software, in whole or in part, for any purpose, commercial or
+non-commercial.
+
+The Software being publicly visible, for example in a public repository, does not
+grant any licence or permission. Viewing it, or forking it within GitHub as
+GitHub's Terms of Service allow, grants no right to use it beyond those terms.
+
+To request permission, contact the copyright holder through
+https://github.com/palgang.
+
+Third-party components that the Software depends on, such as Python packages
+installed from PyPI, are not part of the Software and remain under their own
+licences.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+USE OR OTHER DEALINGS IN THE SOFTWARE.

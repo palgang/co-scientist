@@ -5,6 +5,10 @@ Thanks for helping. This page covers the process; the exact commands and how CI 
 [project constitution](.specify/memory/constitution.md). Where they differ from this page, they
 win.
 
+The project is proprietary: see [`LICENSE`](LICENSE). Using the code, including to contribute,
+needs the copyright holder's prior written permission, and a contribution is accepted only on
+terms agreed with the copyright holder.
+
 ## Local setup
 
 You need Python 3.12+ and [uv](https://docs.astral.sh/uv/). CI pins a specific uv version
