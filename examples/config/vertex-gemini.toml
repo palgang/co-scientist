@@ -1,0 +1,21 @@
+# Co-Scientist on Vertex AI with Gemini only: every agent on Gemini 3.7 Flash, served on the EU
+# multi-region endpoint. Needs Application Default Credentials (or a deployment's worker
+# identity) and no API keys. Set project_id to your GCP project. See docs/models.md.
+
+[models.flash]
+provider = "openai_compatible"
+platform = "vertex"
+project_id = "your-gcp-project"
+region = "eu"
+model = "google/gemini-3.7-flash"
+capabilities = { structured_output = "json_mode", tool_calling = true, context_window = 1048576, max_output_tokens = 65536 }
+# Standard Vertex list price from January 2027 (USD per million tokens; the introductory price
+# until then is lower), plus the 10% multi-region premium, so budgets and the team cap err high.
+pricing = { input_per_mtok = 1.5, output_per_mtok = 7.5, endpoint_premium = 0.10 }
+
+[agents]
+default = "flash"
+
+[literature]
+source = "scholarly_api"               # Gemini has no built-in web search through this route
+fallback = "scholarly_api"

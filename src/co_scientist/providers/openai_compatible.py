@@ -10,7 +10,12 @@ from urllib.parse import urlparse
 
 import openai
 
-from co_scientist.models.model_config import ModelProfile, ModelSettings, ThinkingControl
+from co_scientist.models.model_config import (
+    ModelProfile,
+    ModelSettings,
+    ProviderName,
+    ThinkingControl,
+)
 from co_scientist.providers.base import (
     EmbeddingResponse,
     Message,
@@ -36,11 +41,20 @@ _STOP_MAP = {
 }
 
 
+PROVIDER_NAME = ProviderName.OPENAI_COMPATIBLE.value
+_REPLAYED = ("role", "content", "tool_calls", "extra_content")
+
+
 def _to_openai_messages(system: str, messages: list[Message]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = [{"role": "system", "content": system}]
     for m in messages:
         if m.role == "assistant":
             entry: dict[str, Any] = {"role": "assistant", "content": m.text or None}
+            if m.raw_provider == PROVIDER_NAME and isinstance(m.raw, dict):
+                # Our own earlier reply, replayed as returned: Gemini 3 rejects a tool-call turn
+                # whose `extra_content` (its thought signature) was dropped.
+                out.append({k: v for k, v in m.raw.items() if k in _REPLAYED})
+                continue
             if m.tool_calls:
                 entry["tool_calls"] = [
                     {
@@ -179,10 +193,12 @@ class OpenAICompatibleProvider(ModelProvider):
         if refusal:
             stop = StopKind.REFUSAL
         u = response.usage
-        usage = Usage(
-            input_tokens=getattr(u, "prompt_tokens", 0) or 0,
-            output_tokens=getattr(u, "completion_tokens", 0) or 0,
-        )
+        prompt = getattr(u, "prompt_tokens", 0) or 0
+        completion = getattr(u, "completion_tokens", 0) or 0
+        # Reasoning tokens are billed as output; some endpoints (Gemini on Vertex) count them
+        # only in total_tokens.
+        total = getattr(u, "total_tokens", 0) or 0
+        usage = Usage(input_tokens=prompt, output_tokens=max(completion, total - prompt))
         return ModelResponse(
             text=message.content or "",
             tool_calls=calls,
@@ -192,6 +208,7 @@ class OpenAICompatibleProvider(ModelProvider):
             model=response.model or self.profile.model,
             dropped_settings=dropped,
             usage_reported=u is not None,
+            raw=message.model_dump(exclude_none=True),
         )
 
     async def embed(self, texts: list[str]) -> EmbeddingResponse:
