@@ -309,7 +309,7 @@ class Worker:
                 review, _ = steering.add_review(
                     seg.memory,
                     str(p["hypothesis_id"]),
-                    ReviewVerdict(p.get("verdict", "accept")),
+                    ReviewVerdict(p.get("verdict", "pass")),
                     critique=str(p.get("critique", "")),
                     scores={str(k): int(v) for k, v in dict(p.get("scores") or {}).items()},
                 )
