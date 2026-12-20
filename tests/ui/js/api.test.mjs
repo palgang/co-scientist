@@ -73,7 +73,6 @@ test('paths are encoded and every route is reachable', async () => {
     'GET /api/runs/hr_1/hypotheses?all=true', 'GET /api/runs/hr_1/hypotheses/hyp%2Fx', 'GET /api/runs/hr_1/tournament',
     'POST /api/runs/hr_1/steer', 'POST /api/runs/hr_1/pause', 'POST /api/runs/hr_1/resume', 'DELETE /api/runs/hr_1',
   ]);
-  assert.equal(api.exportUrl('hr_1', 'json'), '/api/runs/hr_1/export?format=json');
 });
 
 test('a 204 has no body', async () => {

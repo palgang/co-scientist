@@ -59,6 +59,5 @@ export function createApi(fetchImpl = globalThis.fetch.bind(globalThis), base = 
     pause: (id) => request('POST', `/api/runs/${enc(id)}/pause`),
     resume: (id) => request('POST', `/api/runs/${enc(id)}/resume`),
     remove: (id) => request('DELETE', `/api/runs/${enc(id)}`),
-    exportUrl: (id, format) => `${base}/api/runs/${enc(id)}/export?format=${enc(format)}`,
   };
 }

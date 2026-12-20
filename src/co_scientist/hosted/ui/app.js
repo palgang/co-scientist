@@ -9,6 +9,7 @@ const POLL_MS = 3000;
 let me = null;
 let timer = null;
 let generation = 0;
+const once = r.submitGuard();
 
 function toDom(node) {
   if (typeof node === 'string') return document.createTextNode(node);
@@ -25,16 +26,7 @@ function toDom(node) {
 }
 
 function route() {
-  const [path, query] = (location.hash.slice(1) || '/').split('?');
-  const page = Number(new URLSearchParams(query || '').get('page')) || 1;
-  const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
-  if (parts[0] === 'new') return { view: 'new' };
-  if (parts[0] === 'runs' && parts[1]) {
-    if (parts[2] === 'h' && parts[3]) return { view: 'hypothesis', id: parts[1], hid: parts[3] };
-    if (parts[2] === 'tournament') return { view: 'tournament', id: parts[1], page };
-    return { view: 'run', id: parts[1], page };
-  }
-  return { view: 'runs', page };
+  return r.parseRoute(location.hash);
 }
 
 function announce(message) {
@@ -94,6 +86,12 @@ async function render(rt = route(), extra = {}, quiet = false) {
     if (!quiet) announce('');
   } catch (err) {
     if (mine !== generation) return;
+    if (r.onLoadError(err, quiet) === 'keep') {
+      // A failed background refresh: keep what the member is reading and try again.
+      announce(`Could not refresh: ${err.message || 'network error'}. Retrying.`);
+      schedule(rt);
+      return;
+    }
     show(r.h('section', null, r.errorBox(err instanceof ApiError ? err : new ApiError(0, 'client', String(err)))));
     announce(err.message || 'Something went wrong');
   } finally {
@@ -115,10 +113,13 @@ async function act(promise, rt, notice) {
   }
 }
 
-document.addEventListener('submit', async (ev) => {
-  const form = ev.target.closest('form[data-form]');
-  if (!form) return;
-  ev.preventDefault();
+// Disables a form's buttons while its request runs; a second submit is ignored by `once`.
+function busy(form, on) {
+  form.querySelectorAll('button').forEach((b) => { b.disabled = on; });
+  form.setAttribute('aria-busy', on ? 'true' : 'false');
+}
+
+async function submit(form) {
   const rt = route();
   const kind = form.dataset.form;
   const f = fields(form);
@@ -134,6 +135,18 @@ document.addEventListener('submit', async (ev) => {
   }
   const { action, payload } = r.steerRequest(kind, f);
   await act(api.steer(rt.id, action, payload), rt, 'Sent. The run applies it at its next step.');
+}
+
+document.addEventListener('submit', async (ev) => {
+  const form = ev.target.closest('form[data-form]');
+  if (!form) return;
+  ev.preventDefault();
+  busy(form, true);
+  try {
+    await once(`form:${form.dataset.form}`, () => submit(form));
+  } finally {
+    if (form.isConnected) busy(form, false);
+  }
 });
 
 document.addEventListener('click', async (ev) => {
@@ -142,16 +155,20 @@ document.addEventListener('click', async (ev) => {
   const rt = route();
   const action = button.dataset.action;
   if (action === 'reload') return location.reload();
-  if (action === 'pause') return act(api.pause(rt.id), rt, 'Pause requested; in-flight tasks finish first.');
-  if (action === 'resume') return act(api.resume(rt.id), rt, 'Resumed.');
+  if (action === 'pause') {
+    return once('pause', () => act(api.pause(rt.id), rt, 'Pause requested; in-flight tasks finish first.'));
+  }
+  if (action === 'resume') return once('resume', () => act(api.resume(rt.id), rt, 'Resumed.'));
   if (action === 'remove') {
     if (!window.confirm('Delete this run and all its data?')) return;
-    try {
-      await api.remove(rt.id);
-      location.hash = '#/';
-    } catch (err) {
-      await render(rt, { error: err });
-    }
+    await once('remove', async () => {
+      try {
+        await api.remove(rt.id);
+        location.hash = '#/';
+      } catch (err) {
+        await render(rt, { error: err });
+      }
+    });
   }
 });
 

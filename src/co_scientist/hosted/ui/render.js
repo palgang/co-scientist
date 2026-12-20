@@ -342,3 +342,50 @@ export function tournamentView({ meta, tournament, rows, page = 1, error = null 
       h('td', null, m.transcript ? h('details', null, h('summary', null, 'Show debate'), h('p', { class: 'transcript' }, m.transcript)) : '-')))),
     pager(shown.page, shown.pages, `${runHref(meta.id)}/tournament`));
 }
+
+// Page logic used by app.js, kept here so it is tested without a browser ----------------------
+
+function decode(part) {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part; // a malformed link: keep the text, the API answers "not found"
+  }
+}
+
+// The view a URL hash names: #/, #/new, #/runs/ID, #/runs/ID/tournament, #/runs/ID/h/HID.
+export function parseRoute(hash) {
+  const [path, query] = (hash.slice(1) || '/').split('?');
+  const page = Math.max(1, Math.floor(Number(new URLSearchParams(query || '').get('page'))) || 1);
+  const parts = path.split('/').filter(Boolean).map(decode);
+  if (parts[0] === 'new') return { view: 'new' };
+  if (parts[0] === 'runs' && parts[1]) {
+    if (parts[2] === 'h' && parts[3]) return { view: 'hypothesis', id: parts[1], hid: parts[3] };
+    if (parts[2] === 'tournament') return { view: 'tournament', id: parts[1], page };
+    return { view: 'run', id: parts[1], page };
+  }
+  return { view: 'runs', page };
+}
+
+// What a failed load does to the page: a background poll keeps the view the member is reading
+// and tries again, unless the session expired; a load the member asked for shows the error.
+export function onLoadError(err, quiet) {
+  if (err && err.code === 'session_expired') return 'replace';
+  return quiet ? 'keep' : 'replace';
+}
+
+// Runs one request per form at a time: a second submit while the first runs is ignored.
+// Resolves true when the work ran, false when it was ignored; the work's error is passed on.
+export function submitGuard() {
+  const busy = new Set();
+  return async (key, work) => {
+    if (busy.has(key)) return false;
+    busy.add(key);
+    try {
+      await work();
+      return true;
+    } finally {
+      busy.delete(key);
+    }
+  };
+}
