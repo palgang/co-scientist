@@ -359,3 +359,28 @@ async def test_a_failing_ticker_step_does_not_stop_the_segment(
     )
     assert meta.state == HostedState.COMPLETED, meta.status_message
     assert next(calls) > 2  # the ticker kept checking after the failure
+
+
+async def test_a_renewal_in_flight_cannot_outlive_the_segment(
+    team: Team, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelling the ticker does not stop its thread: a renewal that wrote the lease but has
+    not yet recorded its generation must not leave the lease held after the segment ends."""
+    import threading
+    import time as _time
+
+    from co_scientist.hosted.team import lease_key
+
+    real_put = team.store.put
+
+    def put(key: str, data: bytes, if_generation_match: int | None = None) -> int:
+        generation = real_put(key, data, if_generation_match)
+        if key.endswith("lease.json") and threading.current_thread() is not threading.main_thread():
+            _time.sleep(0.2)  # the renewal's write landed; its caller has not seen it yet
+        return generation
+
+    monkeypatch.setattr(team.store, "put", put)
+    meta = await worker(team, tmp_path, RecordingLauncher()).run_segment(new_run(team).id)
+    assert meta.state == HostedState.COMPLETED, meta.status_message
+    await asyncio.sleep(0.3)  # let any renewal still in its thread finish
+    assert team.store.get(lease_key(meta.id)) is None
