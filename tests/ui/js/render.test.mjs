@@ -206,7 +206,7 @@ test('the hypothesis page shows no source or cluster ids', () => {
   }
   const hrefs = all(node, (n) => n.tag === 'a').map((a) => a.attrs.href);
   assert.ok(hrefs.filter((x) => x === 'https://doi.org/10.1/x').length >= 4, 'inline links agree with the Sources list');
-  assert.ok(!hrefs.some((x) => x.startsWith('javascript:')));
+  assert.ok(hrefs.every((x) => /^(https?:\/\/|#\/)/.test(x)), 'only http(s) links and app routes');
   // A name inside a link stays plain text: no link inside a link.
   for (const a of all(node, (n) => n.tag === 'a')) assert.equal(all(a, (n) => n !== a && n.tag === 'a').length, 0);
 });
