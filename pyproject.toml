@@ -20,6 +20,9 @@ dependencies = [
 
 [project.optional-dependencies]
 gemini = ["google-genai>=1.0"]
+vertex = [
+    "anthropic[vertex]>=2.21",
+]
 
 [project.scripts]
 co-scientist = "co_scientist.cli:app"

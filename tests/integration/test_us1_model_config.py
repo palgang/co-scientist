@@ -200,3 +200,19 @@ async def test_capability_gap_refuses_before_any_work(memory: SQLiteMemory) -> N
     with pytest.raises(CapabilityError, match="built-in web search"):
         await supervisor.plan_run(goal, app, Budget(max_iterations=1))
     assert memory.list(Hypothesis) == []
+
+
+@pytest.mark.parametrize("name", ["mixed.toml", "on-prem.toml", "vertex-eu.toml"])
+def test_shipped_example_configs_plan_every_agent(name: str) -> None:
+    """specs/002 T027: every agent can run on each shipped example, with fallbacks."""
+    from co_scientist.config import load_config
+    from co_scientist.models.run import Budget as _Budget
+    from co_scientist.providers.region_policy import policy_problems
+    from co_scientist.providers.registry import check_capabilities
+    from co_scientist.supervisor.supervisor import run_configuration
+
+    path = Path(__file__).parents[2] / "examples" / "config" / name
+    app = load_config(path)
+    config = run_configuration(ResearchGoal(text="g"), app, _Budget(max_iterations=1))
+    check_capabilities(config, app.region_policy)
+    assert policy_problems(app.profiles, app.region_policy) == []

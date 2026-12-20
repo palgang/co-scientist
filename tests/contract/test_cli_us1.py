@@ -26,10 +26,16 @@ def fake_providers(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     original = ProviderRegistry.__init__
 
     def patched(
-        self: ProviderRegistry, profiles: dict[str, ModelProfile], factory: Any = None
+        self: ProviderRegistry,
+        profiles: dict[str, ModelProfile],
+        factory: Any = None,
+        region_policy: Any = None,
     ) -> None:
         original(
-            self, profiles, factory=lambda profile: FakeModelProvider.from_file(profile, RECORDINGS)
+            self,
+            profiles,
+            factory=lambda profile: FakeModelProvider.from_file(profile, RECORDINGS),
+            region_policy=region_policy,
         )
 
     monkeypatch.setattr(ProviderRegistry, "__init__", patched)
@@ -178,9 +184,13 @@ def test_goal_run_and_hypotheses_flow(tmp_path: Path, fake_providers: None) -> N
 
 def test_refused_goal_exits_with_code_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def refusing(
-        self: ProviderRegistry, profiles: dict[str, ModelProfile], factory: Any = None
+        self: ProviderRegistry,
+        profiles: dict[str, ModelProfile],
+        factory: Any = None,
+        region_policy: Any = None,
     ) -> None:
         self.profiles = profiles
+        self.region_policy = region_policy
         self._factory = lambda profile: FakeModelProvider(
             profile,
             [

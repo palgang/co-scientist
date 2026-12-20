@@ -75,6 +75,8 @@ class GenerationAgent:
                         model=result.model,
                         prompt_version=prompt.version,
                         task_id=task.id,
+                        location=ctx.llm.route.location,
+                        region_class=ctx.llm.route.region_class,
                     ),
                 )
             )

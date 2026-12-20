@@ -12,6 +12,9 @@ for the full file format and [`examples/config/`](../examples/config/) for ready
 | `openai_compatible` | OpenAI, and any server speaking the OpenAI Chat Completions API: vLLM, SGLang, Ollama, LM Studio, llama.cpp server, Hugging Face TGI, LocalAI | Set `base_url`; also serves embedding profiles (`kind = "embedding"`) |
 | `gemini` | Google Gemini (install the `gemini` extra) | Text and JSON output; no tool calling, so literature grounding uses retrieve-then-generate |
 
+`anthropic` and `openai_compatible` also take `platform = "vertex"`: see
+[Vertex AI as the model gateway](#vertex-ai-as-the-model-gateway).
+
 Credentials are never written in the configuration file: a profile names the environment variable
 holding its key (`api_key_env`), and the Anthropic adapter also accepts the SDK's standard
 credential chain (`ant auth login` or `ANTHROPIC_API_KEY`).
@@ -66,6 +69,64 @@ only when it is asked for by name.
 Adapter defaults are deliberately conservative for `openai_compatible`: tool calling and JSON mode
 only. If your server supports guided decoding, say so in the profile's `capabilities` to get strict
 schema output.
+
+## Vertex AI as the model gateway
+
+A team on Google Cloud can reach every model through Vertex AI in one GCP project, with the
+project's service identity and no API keys (specs/002). Claude goes through the `anthropic`
+adapter; Gemini and the Model Garden's managed partner and open models go through
+`openai_compatible`, which calls Vertex's OpenAI-compatible route. Install the `vertex` extra
+(`uv sync --extra vertex`) and provide Google Application Default Credentials: the attached
+service account on GCP, or `gcloud auth application-default login` on a workstation. The
+identity needs `roles/aiplatform.user`, and each model must be enabled in the Model Garden.
+
+```toml
+[models.opus]
+provider = "anthropic"
+platform = "vertex"
+project_id = "your-gcp-project"
+region = "eu"                          # the EU multi-region
+model = "claude-opus-5-5"
+pricing = { input_per_mtok = 4.0, output_per_mtok = 20.0, endpoint_premium = 0.10 }
+
+[models.gemini-flash]
+provider = "openai_compatible"
+platform = "vertex"
+project_id = "your-gcp-project"
+region = "europe-west4"
+model = "google/gemini-2.5-flash"      # Vertex model IDs carry their publisher
+```
+
+- A Vertex profile needs `project_id` and `region` (a Vertex location: `global`, `eu`, `us` or a
+  region such as `europe-west4`) and takes no `api_key_env`. The host follows from `region`.
+- Newer Claude models are served on `global` and the multi-regions (`eu`, `us`), not on single
+  regions. Multi-region and regional Claude endpoints cost 10% more than global: set
+  `pricing.endpoint_premium = 0.10` so recorded costs include it.
+- Claude on Vertex has built-in web search but no built-in web fetch; the adapter leaves web fetch
+  out and the call log lists it under dropped settings.
+- Every call records its publisher, the model requested and served, and its location.
+  [`examples/config/vertex-eu.toml`](../examples/config/vertex-eu.toml) is a ready-made file.
+
+### Keeping calls in the EU (optional)
+
+EU locations are the recommended default. To enforce them, add a `[region_policy]` table: every
+route outside the EU (including `global` and `us`) is then refused by `models check` and
+`run start` (exit code 5) unless an administrator allow-lists that model at that location.
+
+```toml
+[region_policy]
+mode = "eu"
+eu_hosts = []                          # hosts of non-Vertex profiles that process in the EU
+
+[[region_policy.allow]]
+model = "meta/llama-4-maverick-17b-128e-instruct-maas"
+location = "us-east5"
+reason = "Not served in the EU; approved for non-sensitive runs"
+```
+
+No command-line option or run setting relaxes the policy. A run that used an allow-listed non-EU
+route says so in `status`, in its export and in the provenance of the hypotheses it produced. The
+full rules are in [the gateway configuration contract](../specs/002-vertex-model-gateway/contracts/config.md).
 
 ## Cost and budgets
 

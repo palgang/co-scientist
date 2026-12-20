@@ -17,6 +17,7 @@ from co_scientist.models.model_config import (
     ModelSettings,
     Pricing,
     ProviderName,
+    RegionPolicy,
     SimilarityMethod,
     StructuredOutputMode,
     ThinkingControl,
@@ -77,6 +78,8 @@ class AppConfig(BaseModel):
     embedding_model: str | None = None
     similarity: SimilarityMethod = SimilarityMethod.AUTO
     literature: LiteratureSettings = Field(default_factory=LiteratureSettings)
+    # Deployment-level: no CLI option or run setting can change it (specs/002 FR-A08).
+    region_policy: RegionPolicy | None = None
 
     def model_for(self, agent: AgentName) -> str:
         assignment = self.agent_models.get(agent)
@@ -165,7 +168,7 @@ _SETTING_KEYS = {"effort", "max_tokens", "temperature"}
 
 
 def parse_config(data: dict[str, Any], source: str) -> AppConfig:
-    unknown = set(data) - {"models", "agents", "literature"}
+    unknown = set(data) - {"models", "agents", "literature", "region_policy"}
     if unknown:
         raise ConfigError(f"{source}: unknown top-level key(s): {', '.join(sorted(unknown))}")
     raw_models = data.get("models", {})
@@ -216,6 +219,13 @@ def parse_config(data: dict[str, Any], source: str) -> AppConfig:
     except ValidationError as exc:
         raise ConfigError(f"{source}: [literature] {_first_error(exc)}") from exc
 
+    region_policy: RegionPolicy | None = None
+    if "region_policy" in data:
+        try:
+            region_policy = RegionPolicy.model_validate(data["region_policy"])
+        except ValidationError as exc:
+            raise ConfigError(f"{source}: [region_policy] {_first_error(exc)}") from exc
+
     config = AppConfig(
         source=source,
         profiles=profiles,
@@ -224,6 +234,7 @@ def parse_config(data: dict[str, Any], source: str) -> AppConfig:
         embedding_model=embedding,
         similarity=similarity,
         literature=literature,
+        region_policy=region_policy,
     )
     validate_config(config)
     return config
@@ -232,6 +243,15 @@ def parse_config(data: dict[str, Any], source: str) -> AppConfig:
 def validate_config(config: AppConfig) -> None:
     src = config.source
     names = set(config.profiles)
+    if config.region_policy is not None:
+        for name, profile in config.profiles.items():
+            if profile.is_gateway and profile.base_url:
+                # The host is derived from the declared location, so a hand-written URL
+                # cannot send calls somewhere other than what the policy classified.
+                raise ConfigError(
+                    f"{src}: [models.{name}] base_url is not allowed for a gateway profile "
+                    "under [region_policy]; the endpoint follows from 'region'"
+                )
     if config.default_model is not None and config.default_model not in names:
         raise ConfigError(f"{src}: agents.default refers to unknown model {config.default_model!r}")
     for agent, assignment in config.agent_models.items():

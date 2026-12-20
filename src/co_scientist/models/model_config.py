@@ -63,6 +63,9 @@ class Pricing(BaseModel):
     input_per_mtok: float = Field(ge=0)
     output_per_mtok: float = Field(ge=0)
     cache_read_per_mtok: float | None = Field(default=None, ge=0)
+    # Fraction added to every price, for example 0.10 for Claude on a Vertex multi-region or
+    # regional endpoint, whose prices are 10% above the global endpoint's.
+    endpoint_premium: float = Field(default=0.0, ge=0)
 
     def cost(self, input_tokens: int, output_tokens: int, cache_read_tokens: int = 0) -> float:
         cache_rate = (
@@ -70,11 +73,12 @@ class Pricing(BaseModel):
             if self.cache_read_per_mtok is not None
             else self.input_per_mtok
         )
-        return (
+        base = (
             input_tokens * self.input_per_mtok
             + output_tokens * self.output_per_mtok
             + cache_read_tokens * cache_rate
         ) / 1_000_000
+        return base * (1 + self.endpoint_premium)
 
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
@@ -120,10 +124,40 @@ class ModelProfile(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _platform_only_for_anthropic(self) -> ModelProfile:
-        if self.platform not in (None, "direct") and self.provider != ProviderName.ANTHROPIC:
+    def _platform_rules(self) -> ModelProfile:
+        if self.platform == "vertex":
+            # Vertex AI is the model gateway (specs/002): Claude through the Anthropic
+            # adapter, every other Vertex model through its OpenAI-compatible route.
+            if self.provider not in (ProviderName.ANTHROPIC, ProviderName.OPENAI_COMPATIBLE):
+                raise ValueError(
+                    "platform 'vertex' is only valid for providers 'anthropic' and "
+                    "'openai_compatible'"
+                )
+            if not self.project_id:
+                raise ValueError("project_id is required for platform 'vertex'")
+            if not self.region:
+                raise ValueError("region is required for platform 'vertex' (a Vertex location)")
+            if self.api_key_env:
+                raise ValueError(
+                    "api_key_env is not allowed for platform 'vertex': it authenticates with "
+                    "Google Application Default Credentials"
+                )
+        elif self.platform not in (None, "direct") and self.provider != ProviderName.ANTHROPIC:
             raise ValueError("platform is only valid for provider 'anthropic'")
         return self
+
+    @property
+    def is_gateway(self) -> bool:
+        return self.platform == "vertex"
+
+    @property
+    def publisher(self) -> str | None:
+        """Who publishes the model on the gateway: `anthropic`, or the model ID's prefix."""
+        if not self.is_gateway:
+            return None
+        if self.provider == ProviderName.ANTHROPIC:
+            return "anthropic"
+        return self.model.split("/", 1)[0] if "/" in self.model else None
 
 
 class AgentModelAssignment(BaseModel):
@@ -132,3 +166,24 @@ class AgentModelAssignment(BaseModel):
     agent: AgentName
     model: str
     settings: ModelSettings = Field(default_factory=ModelSettings)
+
+
+class RegionAllowEntry(BaseModel):
+    """An administrator's opt-in for one model at one non-EU location (specs/002 FR-A06)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model: str = Field(min_length=1)
+    location: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+
+
+class RegionPolicy(BaseModel):
+    """Where model calls may be processed (specs/002). Set only in the deployment's config."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["eu"] = "eu"
+    eu_hosts: list[str] = Field(default_factory=list)
+    extra_eu_locations: list[str] = Field(default_factory=list)
+    allow: list[RegionAllowEntry] = Field(default_factory=list)

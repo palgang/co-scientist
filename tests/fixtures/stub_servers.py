@@ -66,6 +66,10 @@ class StubServer:
                 )
                 if self.path.endswith("/messages"):
                     self._anthropic(body)
+                elif self.path.endswith((":streamRawPredict", ":rawPredict")):
+                    # Claude on Vertex: the model is named in the path, not the body.
+                    model = self.path.rsplit("/models/", 1)[-1].split(":", 1)[0]
+                    self._anthropic({**body, "model": model})
                 elif self.path.endswith("/chat/completions"):
                     self._openai(body)
                 elif self.path.endswith("/embeddings"):

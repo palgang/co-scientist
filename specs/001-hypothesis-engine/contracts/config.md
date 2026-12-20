@@ -5,7 +5,9 @@ Model choices live in a TOML file: `--config PATH`, else `./co-scientist.toml`, 
 agents. Field meanings are in [data-model.md](../data-model.md) (`ModelProfile`,
 `AgentModelAssignment`). Credentials are never written in the file: a profile names the
 environment variable that holds its key (`api_key_env`); the Anthropic adapter also accepts the
-SDK's standard credential chain.
+SDK's standard credential chain. Vertex AI gateway profiles and the optional `[region_policy]`
+table are specified in
+[`specs/002-vertex-model-gateway/contracts/config.md`](../../002-vertex-model-gateway/contracts/config.md).
 
 ## Example: mixed hosted and on-premises
 

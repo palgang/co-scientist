@@ -1,0 +1,54 @@
+# Co-Scientist on Vertex AI (the GCP-managed model gateway), EU locations by default.
+# Needs the `vertex` extra and Google Application Default Credentials (a service account on
+# GCP, or `gcloud auth application-default login`). No API keys. See docs/models.md.
+
+[models.opus]                          # Claude on the EU multi-region endpoint
+provider = "anthropic"
+platform = "vertex"
+project_id = "your-gcp-project"
+region = "eu"
+model = "claude-opus-5-5"
+# Built-in Claude prices are the global endpoint's; multi-region and regional endpoints cost 10% more.
+pricing = { input_per_mtok = 4.0, output_per_mtok = 20.0, cache_read_per_mtok = 0.2, endpoint_premium = 0.10 }
+defaults = { effort = "high" }
+
+[models.sonnet]
+provider = "anthropic"
+platform = "vertex"
+project_id = "your-gcp-project"
+region = "eu"
+model = "claude-sonnet-5-5"
+pricing = { input_per_mtok = 2.0, output_per_mtok = 10.0, cache_read_per_mtok = 0.1, endpoint_premium = 0.10 }
+defaults = { effort = "medium" }
+
+[models.gemini-flash]                  # a non-Claude model through the same gateway
+provider = "openai_compatible"
+platform = "vertex"
+project_id = "your-gcp-project"
+region = "europe-west4"
+model = "google/gemini-2.5-flash"
+capabilities = { structured_output = "json_mode", tool_calling = true, context_window = 1048576, max_output_tokens = 65536 }
+# No pricing: cost is reported as unknown; token and time budgets still apply.
+
+[agents]
+default = "opus"
+
+[agents.ranking]                       # many matches: a cheaper model
+model = "sonnet"
+
+[agents.proximity]
+model = "gemini-flash"
+
+[literature]
+source = "builtin"                     # Claude's built-in web search; others fall back below
+fallback = "scholarly_api"
+
+# Optional: enforce EU processing. Without this table nothing is refused; every call still
+# records its location. With it, any non-EU route is refused unless allow-listed.
+# [region_policy]
+# mode = "eu"
+#
+# [[region_policy.allow]]
+# model = "meta/llama-4-maverick-17b-128e-instruct-maas"
+# location = "us-east5"
+# reason = "Not served in the EU; approved for non-sensitive runs"

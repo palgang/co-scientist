@@ -20,6 +20,7 @@ from co_scientist.providers.base import (
     ToolSpec,
     Usage,
 )
+from co_scientist.providers.vertex_auth import vertex_host
 
 DEFAULT_MAX_TOKENS = 32_000
 MAX_PAUSE_RESUMES = 5
@@ -28,6 +29,9 @@ _BUILTIN_TOOLS = {
     "web_search": {"type": "web_search_20260318", "name": "web_search", "max_uses": 5},
     "web_fetch": {"type": "web_fetch_20260318", "name": "web_fetch", "max_uses": 5},
 }
+
+# Server-side tools Claude on Vertex AI does not offer.
+_VERTEX_UNSUPPORTED = {"web_fetch"}
 
 _STOP_MAP = {
     "end_turn": StopKind.END,
@@ -139,6 +143,8 @@ class AnthropicProvider(ModelProvider):
 
     @property
     def endpoint_host(self) -> str | None:
+        if self.profile.is_gateway and not self.profile.base_url:
+            return vertex_host(self.profile.region or "")
         return super().endpoint_host or "api.anthropic.com"
 
     async def complete(
@@ -167,7 +173,10 @@ class AnthropicProvider(ModelProvider):
             }
         api_tools: list[dict[str, Any]] = []
         for tool in tools:
-            if tool.builtin:
+            if tool.builtin and tool.builtin in _VERTEX_UNSUPPORTED and self.profile.is_gateway:
+                # Claude on Vertex has no server-side web fetch (specs/002 research R6).
+                dropped.append(f"builtin_tools:{tool.builtin}")
+            elif tool.builtin:
                 api_tools.append(dict(_BUILTIN_TOOLS[tool.builtin]))
             else:
                 api_tools.append(

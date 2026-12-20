@@ -15,7 +15,7 @@ from co_scientist.models.goal import ResearchGoal
 from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
 from co_scientist.models.review import Review, ReviewVerdict
 from co_scientist.models.run import Run
-from co_scientist.models.telemetry import SourceRecord
+from co_scientist.models.telemetry import ModelCallRecord, SourceRecord
 from co_scientist.models.tournament import Cluster, MetaReview, TournamentMatch, current_clusters
 
 UNVERIFIED_NOTE = (
@@ -38,6 +38,20 @@ class RunExport:
     clusters: list[Cluster]
     overview: MetaReview | None
     feedback: list[MetaReview]
+    non_eu: list[dict[str, Any]]
+
+
+def non_eu_processing(calls: list[ModelCallRecord]) -> list[dict[str, Any]]:
+    """Each non-EU route a run used, with its call count (specs/002 FR-A09)."""
+    counts: dict[tuple[str, str], int] = {}
+    for call in calls:
+        if call.region_class == "non_eu":
+            key = (call.requested_model or call.model, call.location or "unknown")
+            counts[key] = counts.get(key, 0) + 1
+    return [
+        {"model": model, "location": location, "calls": n}
+        for (model, location), n in sorted(counts.items())
+    ]
 
 
 def collect(memory: ContextMemory, run_id: str) -> RunExport:
@@ -108,6 +122,7 @@ def collect(memory: ContextMemory, run_id: str) -> RunExport:
         ],
         overview=overviews[-1] if overviews else None,
         feedback=[m for m in metas if m.kind != OVERVIEW],
+        non_eu=non_eu_processing(memory.list(ModelCallRecord, run_id=run_id)),
     )
 
 
@@ -138,6 +153,7 @@ def to_json(data: RunExport) -> str:
         "matches": dump(data.matches),
         "sources": dump(list(data.sources.values())),
         "feedback": dump(data.feedback),
+        "non_eu_processing": data.non_eu,
     }
     return json.dumps(payload, indent=2, default=str) + "\n"
 
@@ -170,6 +186,16 @@ def to_markdown(data: RunExport) -> str:
             else ""
         ),
         "",
+    ]
+    if data.non_eu:
+        lines += [
+            "**Non-EU processing.** Some model calls of this run were processed outside "
+            "the EU, on routes an administrator allow-listed:",
+            "",
+        ]
+        lines += [f"- {r['model']} at {r['location']} ({r['calls']} call(s))" for r in data.non_eu]
+        lines.append("")
+    lines += [
         "## Research goal",
         "",
         goal.text,
