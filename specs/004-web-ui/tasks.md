@@ -49,7 +49,7 @@
 - [x] T018 [P] Docs: `README.md` (web UI), `deploy/gcp/README.md`, `docs/development.md` (UI tests)
 - [x] T019 Manual walkthrough with Playwright against the local API with fake data (`tests/ui/walkthrough.mjs`), screenshots in the PR
 - [x] T020 Full local sequence
-- [ ] T021 Deploy to the GCP project and open the UI through IAP (needs a member who can sign in)
+- [x] T021 Deploy to the GCP project and open the UI through IAP (needs a member who can sign in)
 
 ## Dependencies
 
