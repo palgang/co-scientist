@@ -1,7 +1,9 @@
 """Opt-in calls to a real Vertex AI project (specs/002 T030): `pytest --live`.
 
 Spends model credit. Needs the `vertex` extra, Google Application Default Credentials and
-CO_SCIENTIST_LIVE_VERTEX_PROJECT; CO_SCIENTIST_LIVE_VERTEX_MODEL overrides the non-Claude model.
+CO_SCIENTIST_LIVE_VERTEX_PROJECT. CO_SCIENTIST_LIVE_VERTEX_MODEL and _MODEL_REGION override the
+non-Claude model and its location (Gemini 3 previews are served on the global endpoint only), and
+CO_SCIENTIST_LIVE_VERTEX_CLAUDE_REGION the Claude location. The project needs Claude quota.
 """
 
 from __future__ import annotations
@@ -22,7 +24,9 @@ def vertex_config():  # type: ignore[no-untyped-def]
     project = os.environ.get("CO_SCIENTIST_LIVE_VERTEX_PROJECT")
     if not project:
         pytest.skip("set CO_SCIENTIST_LIVE_VERTEX_PROJECT to run the Vertex live test")
-    model = os.environ.get("CO_SCIENTIST_LIVE_VERTEX_MODEL", "google/gemini-2.5-flash")
+    model = os.environ.get("CO_SCIENTIST_LIVE_VERTEX_MODEL", "google/gemini-3-flash-preview")
+    model_region = os.environ.get("CO_SCIENTIST_LIVE_VERTEX_MODEL_REGION", "global")
+    claude_region = os.environ.get("CO_SCIENTIST_LIVE_VERTEX_CLAUDE_REGION", "eu")
     return parse_config(
         {
             "models": {
@@ -30,14 +34,14 @@ def vertex_config():  # type: ignore[no-untyped-def]
                     "provider": "anthropic",
                     "platform": "vertex",
                     "project_id": project,
-                    "region": "eu",
+                    "region": claude_region,
                     "model": "claude-haiku-5-5",
                 },
                 "other": {
                     "provider": "openai_compatible",
                     "platform": "vertex",
                     "project_id": project,
-                    "region": "europe-west4",
+                    "region": model_region,
                     "model": model,
                 },
             },

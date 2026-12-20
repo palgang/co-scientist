@@ -25,8 +25,8 @@ defaults = { effort = "medium" }
 provider = "openai_compatible"
 platform = "vertex"
 project_id = "your-gcp-project"
-region = "europe-west4"
-model = "google/gemini-2.5-flash"
+region = "global"                      # Gemini 3 previews are served on the global endpoint only;
+model = "google/gemini-3-flash-preview" # its calls are recorded as non-EU processing
 capabilities = { structured_output = "json_mode", tool_calling = true, context_window = 1048576, max_output_tokens = 65536 }
 # No pricing: cost is reported as unknown; token and time budgets still apply.
 

@@ -93,8 +93,8 @@ pricing = { input_per_mtok = 4.0, output_per_mtok = 20.0, endpoint_premium = 0.1
 provider = "openai_compatible"
 platform = "vertex"
 project_id = "your-gcp-project"
-region = "europe-west4"
-model = "google/gemini-2.5-flash"      # Vertex model IDs carry their publisher
+region = "global"                      # Gemini 3 previews: global endpoint only
+model = "google/gemini-3-flash-preview" # Vertex model IDs carry their publisher
 ```
 
 - A Vertex profile needs `project_id` and `region` (a Vertex location: `global`, `eu`, `us` or a
@@ -104,6 +104,10 @@ model = "google/gemini-2.5-flash"      # Vertex model IDs carry their publisher
   `pricing.endpoint_premium = 0.10` so recorded costs include it.
 - Claude on Vertex has built-in web search but no built-in web fetch; the adapter leaves web fetch
   out and the call log lists it under dropped settings.
+- A new project starts with no Claude quota on Vertex: calls fail with HTTP 429 "Quota exceeded"
+  until a quota increase for the model and location is granted (Vertex AI quotas page in the
+  console). Which models a location serves is listed in the Model Garden; a 404 "Publisher model
+  ... was not found" means that location does not serve that model.
 - Every call records its publisher, the model requested and served, and its location.
   [`examples/config/vertex-eu.toml`](../examples/config/vertex-eu.toml) is a ready-made file.
 
