@@ -40,25 +40,26 @@ function show(node) {
   main.replaceChildren(toDom(node));
 }
 
+// Returns the view and whether it should be refreshed; render() schedules the refresh only if
+// this load is still the current one.
 async function load(rt, extra = {}) {
   me = me || (await api.me());
-  if (rt.view === 'new') return r.newRunView({ settings: await api.settings(), ...extra });
+  if (rt.view === 'new') return { node: r.newRunView({ settings: await api.settings(), ...extra }) };
   if (rt.view === 'runs') {
     const [runs, settings] = await Promise.all([api.runs(), api.settings()]);
-    return r.runsView({ me, runs, settings, page: rt.page, ...extra });
+    return { node: r.runsView({ me, runs, settings, page: rt.page, ...extra }) };
   }
   const detail = await api.run(rt.id);
   if (rt.view === 'run') {
     const rows = detail.status ? await api.hypotheses(rt.id, true) : [];
-    if (r.shouldPoll(detail.meta)) schedule(rt);
-    return r.runView({ me, detail, rows, page: rt.page, ...extra });
+    return { node: r.runView({ me, detail, rows, page: rt.page, ...extra }), poll: r.shouldPoll(detail.meta) };
   }
   const tournament = await api.tournament(rt.id);
   if (rt.view === 'tournament') {
-    return r.tournamentView({ meta: detail.meta, tournament, rows: await api.hypotheses(rt.id), page: rt.page, ...extra });
+    return { node: r.tournamentView({ meta: detail.meta, tournament, rows: await api.hypotheses(rt.id), page: rt.page, ...extra }) };
   }
   const [hyp, rows] = await Promise.all([api.hypothesis(rt.id, rt.hid), api.hypotheses(rt.id, true)]);
-  return r.hypothesisView({ me, meta: detail.meta, detail: hyp, tournament, rows, ...extra });
+  return { node: r.hypothesisView({ me, meta: detail.meta, detail: hyp, tournament, rows, ...extra }) };
 }
 
 function schedule(rt) {
@@ -79,13 +80,12 @@ async function render(rt = route(), extra = {}, quiet = false) {
   if (!quiet) announce('Loading…');
   const slow = quiet ? null : setTimeout(() => announce('Starting the service, this can take a few seconds…'), 1500);
   try {
-    const node = await load(rt, extra);
-    if (mine !== generation) return;
+    const { node, poll = false } = await load(rt, extra);
     // Keep what the member is typing: a poll does not replace a view with a form being edited.
-    if (quiet && document.activeElement && document.activeElement.closest('form')) {
-      schedule(rt);
-      return;
-    }
+    const editing = Boolean(document.activeElement && document.activeElement.closest('form'));
+    const next = r.afterLoad({ mine, current: generation, quiet, editing, poll });
+    if (next.poll) schedule(rt);
+    if (!next.show) return;
     show(node);
     if (!quiet) announce('');
   } catch (err) {

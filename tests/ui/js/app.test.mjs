@@ -46,3 +46,11 @@ test('a failing request frees the form for another try', async () => {
   await assert.rejects(guard('new-run', async () => { throw new Error('nope'); }));
   assert.equal(await guard('new-run', async () => {}), true);
 });
+
+test('a load that finished after the member moved on neither draws nor polls', () => {
+  const stale = r.afterLoad({ mine: 1, current: 2, quiet: false, editing: false, poll: true });
+  assert.deepEqual(stale, { show: false, poll: false });
+  assert.deepEqual(r.afterLoad({ mine: 2, current: 2, quiet: false, editing: false, poll: true }), { show: true, poll: true });
+  assert.deepEqual(r.afterLoad({ mine: 2, current: 2, quiet: true, editing: true, poll: true }), { show: false, poll: true });
+  assert.deepEqual(r.afterLoad({ mine: 2, current: 2, quiet: false, editing: false, poll: false }), { show: true, poll: false });
+});

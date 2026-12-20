@@ -389,3 +389,10 @@ export function submitGuard() {
     }
   };
 }
+
+// What a finished load does. A load overtaken by a newer one (the member moved on) neither
+// draws nor schedules a poll; a background refresh leaves a form being edited alone.
+export function afterLoad({ mine, current, quiet, editing, poll }) {
+  if (mine !== current) return { show: false, poll: false };
+  return { show: !(quiet && editing), poll };
+}
