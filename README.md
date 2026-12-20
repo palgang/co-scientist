@@ -129,6 +129,10 @@ PROJECT=my-project deploy/gcp/team.sh add colleague@example.com
 PROJECT=my-project deploy/gcp/teardown.sh
 ```
 
+Members use the web UI at the service's address: start a run from a goal, watch its progress,
+steer it, read each hypothesis with its reviews, matches, rating history, lineage, sources and
+provenance (all labelled unverified), follow the tournament, and export the results.
+
 Every run has a budget (the team's default unless the member sets one), and a team-wide monthly
 cap (20 USD by default) refuses new runs and stops running ones once it is reached. Every member
 can see every run; only its owner or an administrator can change it. Resources, permissions,
@@ -191,7 +195,7 @@ claim about hypothesis quality.
 | `src/co_scientist/providers/` | Provider adapters, the capability check and the tool loop |
 | `src/co_scientist/memory/` | The SQLite workspace |
 | `src/co_scientist/steering.py`, `cli.py`, `export.py`, `views.py` | Scientist steering, the CLI, exports and the views the CLI and API share |
-| `src/co_scientist/hosted/` | The team deployment: API, run workers, storage, access |
+| `src/co_scientist/hosted/` | The team deployment: API, run workers, storage, access, and the web UI (`hosted/ui/`) |
 | `deploy/gcp/` | Deployment, team access and teardown scripts for Google Cloud |
 | `docs/models.md`, `docs/evaluation.md` | Model configuration; the evaluation protocol |
 | `docs/development.md` | Local checks and how CI works |

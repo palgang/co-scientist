@@ -1,0 +1,165 @@
+// The single-page app: routing by URL hash, data loading, polling and event handling.
+// All rendering is in render.js; strings become text nodes only.
+import { createApi, ApiError } from './api.js';
+import * as r from './render.js';
+
+const api = createApi();
+const SVG = new Set(['svg', 'polyline']);
+const POLL_MS = 3000;
+let me = null;
+let timer = null;
+let generation = 0;
+
+function toDom(node) {
+  if (typeof node === 'string') return document.createTextNode(node);
+  const el = SVG.has(node.tag)
+    ? document.createElementNS('http://www.w3.org/2000/svg', node.tag)
+    : document.createElement(node.tag);
+  for (const [k, v] of Object.entries(node.attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    el.setAttribute(k, v === true ? '' : String(v));
+  }
+  if (node.tag === 'textarea') el.value = node.children.join('');
+  else node.children.forEach((c) => el.appendChild(toDom(c)));
+  return el;
+}
+
+function route() {
+  const [path, query] = (location.hash.slice(1) || '/').split('?');
+  const page = Number(new URLSearchParams(query || '').get('page')) || 1;
+  const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
+  if (parts[0] === 'new') return { view: 'new' };
+  if (parts[0] === 'runs' && parts[1]) {
+    if (parts[2] === 'h' && parts[3]) return { view: 'hypothesis', id: parts[1], hid: parts[3] };
+    if (parts[2] === 'tournament') return { view: 'tournament', id: parts[1], page };
+    return { view: 'run', id: parts[1], page };
+  }
+  return { view: 'runs', page };
+}
+
+function announce(message) {
+  document.getElementById('live').textContent = message;
+}
+
+function show(node) {
+  const main = document.getElementById('main');
+  main.replaceChildren(toDom(node));
+}
+
+async function load(rt, extra = {}) {
+  me = me || (await api.me());
+  if (rt.view === 'new') return r.newRunView({ settings: await api.settings(), ...extra });
+  if (rt.view === 'runs') {
+    const [runs, settings] = await Promise.all([api.runs(), api.settings()]);
+    return r.runsView({ me, runs, settings, page: rt.page, ...extra });
+  }
+  const detail = await api.run(rt.id);
+  if (rt.view === 'run') {
+    const rows = detail.status ? await api.hypotheses(rt.id, true) : [];
+    if (r.shouldPoll(detail.meta)) schedule(rt);
+    return r.runView({ me, detail, rows, page: rt.page, ...extra });
+  }
+  const tournament = await api.tournament(rt.id);
+  if (rt.view === 'tournament') {
+    return r.tournamentView({ meta: detail.meta, tournament, rows: await api.hypotheses(rt.id), page: rt.page, ...extra });
+  }
+  const [hyp, rows] = await Promise.all([api.hypothesis(rt.id, rt.hid), api.hypotheses(rt.id, true)]);
+  return r.hypothesisView({ me, meta: detail.meta, detail: hyp, tournament, rows, ...extra });
+}
+
+function schedule(rt) {
+  clearTimeout(timer);
+  const mine = generation;
+  timer = setTimeout(() => {
+    if (mine !== generation) return;
+    if (document.visibilityState === 'visible') render(rt, {}, true);
+    else schedule(rt);
+  }, POLL_MS);
+}
+
+async function render(rt = route(), extra = {}, quiet = false) {
+  const mine = quiet ? generation : ++generation;
+  clearTimeout(timer);
+  if (!quiet) announce('Loading…');
+  const slow = quiet ? null : setTimeout(() => announce('Starting the service, this can take a few seconds…'), 1500);
+  try {
+    const node = await load(rt, extra);
+    if (mine !== generation) return;
+    // Keep what the member is typing: a poll does not replace a view with a form being edited.
+    if (quiet && document.activeElement && document.activeElement.closest('form')) {
+      schedule(rt);
+      return;
+    }
+    show(node);
+    if (!quiet) announce('');
+  } catch (err) {
+    if (mine !== generation) return;
+    show(r.h('section', null, r.errorBox(err instanceof ApiError ? err : new ApiError(0, 'client', String(err)))));
+    announce(err.message || 'Something went wrong');
+  } finally {
+    clearTimeout(slow);
+  }
+}
+
+function fields(form) {
+  return Object.fromEntries(new FormData(form).entries());
+}
+
+async function act(promise, rt, notice) {
+  try {
+    await promise;
+    await render(rt, { notice });
+    announce(notice);
+  } catch (err) {
+    await render(rt, { error: err });
+  }
+}
+
+document.addEventListener('submit', async (ev) => {
+  const form = ev.target.closest('form[data-form]');
+  if (!form) return;
+  ev.preventDefault();
+  const rt = route();
+  const kind = form.dataset.form;
+  const f = fields(form);
+  if (kind === 'new-run') {
+    try {
+      const meta = await api.createRun(r.goalBody(f));
+      location.hash = `#/runs/${encodeURIComponent(meta.id)}`;
+    } catch (err) {
+      show(r.newRunView({ settings: await api.settings().catch(() => null), error: err, values: f }));
+      announce(err.message);
+    }
+    return;
+  }
+  const { action, payload } = r.steerRequest(kind, f);
+  await act(api.steer(rt.id, action, payload), rt, 'Sent. The run applies it at its next step.');
+});
+
+document.addEventListener('click', async (ev) => {
+  const button = ev.target.closest('button[data-action]');
+  if (!button) return;
+  const rt = route();
+  const action = button.dataset.action;
+  if (action === 'reload') return location.reload();
+  if (action === 'pause') return act(api.pause(rt.id), rt, 'Pause requested; in-flight tasks finish first.');
+  if (action === 'resume') return act(api.resume(rt.id), rt, 'Resumed.');
+  if (action === 'remove') {
+    if (!window.confirm('Delete this run and all its data?')) return;
+    try {
+      await api.remove(rt.id);
+      location.hash = '#/';
+    } catch (err) {
+      await render(rt, { error: err });
+    }
+  }
+});
+
+window.addEventListener('hashchange', () => render());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    const rt = route();
+    if (rt.view === 'run') render(rt, {}, true);
+  }
+});
+render();

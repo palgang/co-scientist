@@ -38,6 +38,16 @@ the configured models (pass `--config` before `hosted`). The environment variabl
 `src/co_scientist/hosted/runtime.py`. Deployment to GCP is in
 [`deploy/gcp/README.md`](../deploy/gcp/README.md).
 
+### Web UI tests
+
+The web UI (`src/co_scientist/hosted/ui/`) is plain JavaScript modules with no build step or npm
+packages. Its rendering and client logic are tested with Node's built-in runner, which
+`tests/ui/test_ui_js.py` starts from pytest, so the normal test command covers them; it needs
+Node 20 or later (GitHub's Ubuntu runners include it; without Node the test is skipped locally and
+fails in CI). To run them alone: `node --test tests/ui/js/*.test.mjs`. A browser walkthrough
+against a running API is `NODE_PATH=$(npm root -g) node tests/ui/walkthrough.mjs URL OUTDIR`
+(needs Playwright); it is not part of CI.
+
 ### Test coverage
 
 `pytest-cov` measures line and branch coverage of `src/co_scientist` only; the settings are under

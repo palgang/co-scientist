@@ -23,7 +23,8 @@ PROJECT=my-project REGION=europe-west4 deploy/gcp/deploy.sh \
 PROJECT=my-project deploy/gcp/team.sh add colleague@example.com
 ```
 
-`deploy.sh` is idempotent: run it again to roll out a new version or change administrators. The
+Members open the service URL; IAP signs them in and the web UI loads at `/`, served by the same
+service as the API (no extra resources). `deploy.sh` is idempotent: run it again to roll out a new version or change administrators. The
 `--config` file (model profiles, with `project_id` set to your project) is stored in the bucket as
 `team/co-scientist.toml`; without it the built-in defaults apply. Team settings (default budget,
 monthly cap, concurrent runs, administrators) are changed by an administrator in the app.

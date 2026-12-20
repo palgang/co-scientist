@@ -6,11 +6,12 @@ model call happens in a worker, behind the safety screen (FR-B05).
 """
 
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from co_scientist import export, views
@@ -61,6 +62,24 @@ class Steer(BaseModel):
 
 # As in the CLI: completed, refused, failed and deleted runs take no more steering.
 NOT_STEERABLE = FINAL
+
+# The web UI (specs/004): static files served behind the same identity check as the API.
+UI_DIR = Path(__file__).parent / "ui"
+UI_FILES = {
+    "app.js": "text/javascript",
+    "api.js": "text/javascript",
+    "render.js": "text/javascript",
+    "styles.css": "text/css",
+}
+UI_HEADERS = {
+    "cache-control": "no-cache",
+    "content-security-policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    ),
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "same-origin",
+}
 
 
 def create_app(
@@ -139,6 +158,17 @@ def create_app(
 
     def visible(hyps: list[Hypothesis]) -> list[Hypothesis]:
         return [h for h in hyps if h.status != HypothesisStatus.WITHHELD]
+
+    # web UI -------------------------------------------------------------------------
+    @app.get("/", include_in_schema=False)
+    def ui_shell(who: Caller) -> FileResponse:
+        return FileResponse(UI_DIR / "index.html", media_type="text/html", headers=UI_HEADERS)
+
+    @app.get("/ui/{name}", include_in_schema=False)
+    def ui_file(who: Caller, name: str) -> FileResponse:
+        if name not in UI_FILES:
+            raise ApiError(404, "not_found", f"no UI file {name}")
+        return FileResponse(UI_DIR / name, media_type=UI_FILES[name], headers=UI_HEADERS)
 
     # routes -------------------------------------------------------------------------
     @app.get("/api/me")

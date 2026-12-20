@@ -1,0 +1,344 @@
+// Views as pure functions from API records to a small node tree (specs/004 contracts/ui.md).
+// Strings are always text: app.js turns them into text nodes, never into markup.
+
+export function h(tag, attrs, ...children) {
+  const flat = [];
+  const add = (c) => {
+    if (c === null || c === undefined || c === false) return;
+    if (Array.isArray(c)) c.forEach(add);
+    else flat.push(typeof c === 'number' ? String(c) : c);
+  };
+  children.forEach(add);
+  return { tag, attrs: attrs || {}, children: flat };
+}
+
+export function textOf(node) {
+  if (typeof node === 'string') return node;
+  return node.children.map(textOf).join(' ');
+}
+
+export function findAll(node, pred, out = []) {
+  if (pred(node)) out.push(node);
+  if (typeof node !== 'string') node.children.forEach((c) => findAll(c, pred, out));
+  return out;
+}
+
+// rules ----------------------------------------------------------------------------------
+const ACTIVE = ['queued', 'running', 'between_segments'];
+const NOT_STEERABLE = ['completed', 'refused', 'failed', 'deleted'];
+export const PAGE_SIZE = 50;
+const CRITERIA = ['correctness', 'novelty', 'quality', 'testability', 'safety'];
+
+export function canChange(me, meta) {
+  return me.role === 'admin' || me.email.toLowerCase() === meta.owner.toLowerCase();
+}
+
+export function allowedControls(me, meta) {
+  const mine = canChange(me, meta);
+  return {
+    pause: mine && ACTIVE.includes(meta.state),
+    resume: mine && ['paused', 'stopped'].includes(meta.state),
+    remove: mine,
+    steer: mine && !NOT_STEERABLE.includes(meta.state),
+  };
+}
+
+export function shouldPoll(meta) {
+  return ACTIVE.includes(meta.state);
+}
+
+const lines = (s) => (s || '').split('\n').map((l) => l.trim()).filter(Boolean);
+const num = (s) => (s === undefined || s === null || String(s).trim() === '' ? null : Number(s));
+
+export function goalBody(f) {
+  const body = {
+    goal: f.goal.trim(),
+    constraints: lines(f.constraints),
+    preferences: lines(f.preferences),
+    seed_hypotheses: lines(f.seeds),
+  };
+  const budget = {};
+  if (num(f.cost) !== null) budget.max_cost_usd = num(f.cost);
+  if (num(f.hours) !== null) budget.max_wall_clock_s = Math.round(num(f.hours) * 3600);
+  if (num(f.iterations) !== null) budget.max_iterations = num(f.iterations);
+  if (Object.keys(budget).length) body.budget = budget;
+  return body;
+}
+
+export function steerRequest(form, f) {
+  if (form === 'add-hypothesis') {
+    return {
+      action: 'add_hypothesis',
+      payload: { summary: (f.summary || '').trim(), rationale: (f.rationale || '').trim(), experiment: (f.experiment || '').trim(), title: (f.title || '').trim() },
+    };
+  }
+  if (form === 'mark') return { action: 'mark', payload: { hypothesis_id: f.hypothesis_id, mark: f.mark } };
+  if (form === 'add-review') {
+    const scores = {};
+    for (const c of CRITERIA) if (num(f[c]) !== null) scores[c] = num(f[c]);
+    return { action: 'add_review', payload: { hypothesis_id: f.hypothesis_id, verdict: f.verdict, critique: (f.critique || '').trim(), scores } };
+  }
+  throw new Error(`unknown form ${form}`);
+}
+
+export function paginate(items, page) {
+  const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const p = Math.min(Math.max(1, page || 1), pages);
+  return { items: items.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE), page: p, pages };
+}
+
+// pieces ------------------------------------------------------------------------------------
+const usd = (x) => `${Number(x || 0).toFixed(2)}`;
+const runHref = (id) => `#/runs/${encodeURIComponent(id)}`;
+const hypHref = (id, hid) => `${runHref(id)}/h/${encodeURIComponent(hid)}`;
+const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : null);
+const STATE_LABEL = {
+  queued: 'Queued', running: 'Running', between_segments: 'Continuing', paused: 'Paused', stopped: 'Stopped',
+  completed: 'Completed', refused: 'Refused', failed: 'Failed', deleted: 'Deleted',
+};
+
+export function unverifiedLabel() {
+  return h('span', { class: 'unverified', title: 'Not experimentally validated' }, 'Unverified hypothesis');
+}
+
+function stateBadge(state) {
+  return h('span', { class: `state state-${state}` }, STATE_LABEL[state] || state);
+}
+
+export function errorBox(err) {
+  if (!err) return null;
+  if (err.code === 'session_expired') {
+    return h('div', { role: 'alert', class: 'error' }, 'Your session expired. ',
+      h('button', { type: 'button', 'data-action': 'reload' }, 'Sign in again'));
+  }
+  if (err.status === 404) {
+    return h('div', { role: 'alert', class: 'error' }, 'This no longer exists: ', err.message, ' ', h('a', { href: '#/' }, 'Back to runs'));
+  }
+  return h('div', { role: 'alert', class: 'error' }, err.message);
+}
+
+const NUMERIC = new Set(['Rank', 'Elo', 'Matches', 'Used', 'Left', 'Total', 'Queued', 'Running', 'Done', 'Failed', 'Spend (USD)', 'Elo after']);
+
+function table(label, headers, rows, attrs = {}) {
+  return h('table', { 'aria-label': label, ...attrs },
+    h('thead', null, h('tr', null, headers.map((x) => h('th', { scope: 'col', class: NUMERIC.has(x) ? 'num' : undefined }, x)))),
+    h('tbody', null, rows));
+}
+
+function budgetText(b) {
+  const parts = [];
+  if (b.max_cost_usd != null) parts.push(`${usd(b.max_cost_usd)} USD`);
+  if (b.max_wall_clock_s != null) parts.push(`${Math.round(b.max_wall_clock_s / 3600)} h`);
+  if (b.max_iterations != null) parts.push(`${b.max_iterations} iterations`);
+  if (b.max_tokens != null) parts.push(`${b.max_tokens} tokens`);
+  return parts.join(', ') || 'no limits';
+}
+
+function pager(page, pages, base) {
+  if (pages <= 1) return null;
+  return h('nav', { 'aria-label': 'Pages', class: 'pager' },
+    page > 1 ? h('a', { href: `${base}?page=${page - 1}` }, 'Previous') : null,
+    h('span', null, `Page ${page} of ${pages}`),
+    page < pages ? h('a', { href: `${base}?page=${page + 1}` }, 'Next') : null);
+}
+
+function ratingChart(points, label) {
+  // points: [[x-label, elo], ...]
+  if (!points.length) return null;
+  const elos = points.map((p) => p[1]);
+  const lo = Math.min(...elos) - 10;
+  const hi = Math.max(...elos) + 10;
+  const w = 320;
+  const ht = 80;
+  const step = points.length > 1 ? w / (points.length - 1) : 0;
+  const coords = points.map((p, i) => `${(i * step).toFixed(1)},${(ht - ((p[1] - lo) / (hi - lo)) * ht).toFixed(1)}`).join(' ');
+  return h('svg', { viewBox: `0 0 ${w} ${ht}`, width: w, height: ht, role: 'img', 'aria-label': label, class: 'chart' },
+    h('polyline', { points: coords, fill: 'none', stroke: 'currentColor', 'stroke-width': '2' }));
+}
+
+function provenanceBlock(p) {
+  const nonEu = p.region_class && p.region_class !== 'eu';
+  return h('dl', { class: 'provenance' },
+    h('dt', null, 'Produced by'), h('dd', null, `${p.agent || 'scientist'} (${p.method})`),
+    h('dt', null, 'Model'), h('dd', null, p.model ? `${p.model} via ${p.model_profile || '?'} (${p.provider || '?'})` : 'none'),
+    h('dt', null, 'Prompt version'), h('dd', null, p.prompt_version || 'none'),
+    h('dt', null, 'Processed in'), h('dd', null, p.location || 'unknown', nonEu ? h('strong', { class: 'non-eu' }, ' non-EU') : null));
+}
+
+// views ------------------------------------------------------------------------------------
+export function runsView({ me, runs, settings, page = 1, error = null }) {
+  const p = paginate(runs, page);
+  const spend = settings ? settings.month_spend : null;
+  return h('section', { 'aria-labelledby': 'runs-h' },
+    h('h1', { id: 'runs-h' }, 'Runs'),
+    spend ? h('p', null, `Team spend in ${spend.month}: ${usd(spend.cost_usd)} of ${usd(settings.monthly_cap_usd)} USD`,
+      spend.unpriced_calls ? ` (plus ${spend.unpriced_calls} calls of unknown cost)` : '') : null,
+    h('p', null, h('a', { href: '#/new', class: 'button' }, 'New run'), ` Signed in as ${me.email} (${me.role})`),
+    errorBox(error),
+    runs.length ? table('Runs', ['Goal', 'Owner', 'State', 'Status', 'Spend (USD)', 'Started'],
+      p.items.map((m) => h('tr', { 'data-run': m.id },
+        h('td', null, h('a', { href: runHref(m.id) }, m.title || m.goal_text)),
+        h('td', null, m.owner), h('td', null, stateBadge(m.state)), h('td', null, m.status_message),
+        h('td', { class: 'num' }, usd(m.spend_usd)), h('td', null, (m.created_at || '').slice(0, 16).replace('T', ' '))))) :
+      h('p', null, 'No runs yet.'),
+    pager(p.page, p.pages, '#/'));
+}
+
+export function newRunView({ settings, error = null, values = {} }) {
+  const b = settings ? settings.default_budget : {};
+  const field = (id, label, input, hint) => h('div', { class: 'field' }, h('label', { for: id }, label), input, hint ? h('small', { id: `${id}-hint` }, hint) : null);
+  const area = (id, rows, required) => h('textarea', { id, name: id, rows, required: required || undefined, 'aria-describedby': `${id}-hint` }, values[id] || '');
+  const number = (id, step) => h('input', { id, name: id, type: 'number', min: '0', step, value: values[id] || '', 'aria-describedby': `${id}-hint` });
+  return h('section', { 'aria-labelledby': 'new-h' },
+    h('h1', { id: 'new-h' }, 'New run'),
+    errorBox(error),
+    h('form', { 'data-form': 'new-run' },
+      field('goal', 'Research goal', area('goal', 5, true), 'What you want explained or explored.'),
+      field('constraints', 'Constraints', area('constraints', 3), 'One per line.'),
+      field('preferences', 'Preferences', area('preferences', 3), 'One per line.'),
+      field('seeds', 'Your own starting hypotheses', area('seeds', 3), 'One per line.'),
+      h('fieldset', null, h('legend', null, 'Budget'),
+        h('p', null, `Leave empty for the team default: ${budgetText(b)}.`),
+        field('cost', 'Cost limit (USD)', number('cost', '0.01')),
+        field('hours', 'Time limit (hours)', number('hours', '0.5')),
+        field('iterations', 'Iterations', number('iterations', '1'))),
+      h('button', { type: 'submit' }, 'Start run')));
+}
+
+function hypothesisRows(id, list) {
+  return list.map((x) => h('tr', { 'data-hypothesis': x.id },
+    h('td', { class: 'num' }, x.rank || '-'),
+    h('td', null, h('a', { href: hypHref(id, x.id) }, x.title || x.summary), ' ', unverifiedLabel()),
+    h('td', { class: 'num' }, x.elo == null ? '-' : x.elo),
+    h('td', { class: 'num' }, x.matches),
+    h('td', null, x.status), h('td', null, x.author)));
+}
+
+export function runView({ me, detail, rows = [], page = 1, error = null, notice = null }) {
+  const m = detail.meta;
+  const s = detail.status;
+  const c = allowedControls(me, m);
+  const p = paginate(rows, page);
+  const withheld = s ? s.hypotheses.withheld || 0 : 0;
+  return h('section', { 'aria-labelledby': 'run-h' },
+    h('p', null, h('a', { href: '#/' }, 'All runs')),
+    h('h1', { id: 'run-h' }, m.title || m.goal_text),
+    h('p', null, stateBadge(m.state), ' ', h('span', { class: 'status-message' }, m.status_message), ` · owner ${m.owner}`),
+    errorBox(error),
+    notice ? h('p', { class: 'notice', role: 'status' }, notice) : null,
+    h('div', { class: 'actions' },
+      c.pause ? h('button', { type: 'button', 'data-action': 'pause' }, 'Pause') : null,
+      c.resume ? h('button', { type: 'button', 'data-action': 'resume' }, 'Resume') : null,
+      c.remove ? h('button', { type: 'button', 'data-action': 'remove', class: 'danger' }, 'Delete run') : null,
+      s ? h('span', { 'data-action': 'export', class: 'export' }, 'Export: ',
+        h('a', { href: `/api/runs/${encodeURIComponent(m.id)}/export?format=md`, download: '' }, 'Markdown'), ' ',
+        h('a', { href: `/api/runs/${encodeURIComponent(m.id)}/export?format=json`, download: '' }, 'JSON')) : null,
+      s ? h('a', { href: `${runHref(m.id)}/tournament` }, 'Tournament') : null),
+    h('details', null, h('summary', null, 'Goal and budget'),
+      h('p', null, m.goal_text), h('p', null, `Budget (${m.budget_source}): ${budgetText(m.budget)}`),
+      h('p', null, `Spend: ${usd(m.spend_usd)} USD, ${m.tokens} tokens`, m.unpriced_calls ? `, ${m.unpriced_calls} calls of unknown cost` : '')),
+    s ? [
+      h('h2', null, 'Progress'),
+      table('Budget', ['Limit', 'Used', 'Left', 'Total'], s.budget.map((b) => h('tr', null, h('td', null, b.limit), h('td', { class: 'num' }, b.used), h('td', { class: 'num' }, b.left), h('td', { class: 'num' }, b.total)))),
+      table('Tasks by agent', ['Agent', 'Queued', 'Running', 'Done', 'Failed'], Object.entries(s.tasks).map(([agent, t]) =>
+        h('tr', null, h('td', null, agent), h('td', { class: 'num' }, t.queued || 0), h('td', { class: 'num' }, t.running || 0), h('td', { class: 'num' }, t.done || 0), h('td', { class: 'num' }, t.failed || 0)))),
+      h('p', null, `Model calls: ${s.model_calls.total} (${s.model_calls.failed} failed, ${s.model_calls.unknown_cost} of unknown cost)`),
+      s.non_eu_processing.length ? h('div', { class: 'non-eu-box' }, h('h3', null, 'Non-EU processing'),
+        h('ul', null, s.non_eu_processing.map((n) => h('li', null, `${n.model} in ${n.location}: ${n.calls} calls`)))) : null,
+      withheld ? h('p', { class: 'withheld' }, `${withheld} hypothesis withheld by the safety screen`) : null,
+    ] : h('p', null, m.state === 'refused' ? 'The goal was refused by the safety screen.' : 'Waiting for the run to be planned…'),
+    h('h2', null, 'Hypotheses'),
+    rows.length ? table('Hypotheses', ['Rank', 'Hypothesis', 'Elo', 'Matches', 'Status', 'Author'], hypothesisRows(m.id, p.items)) : h('p', null, 'None yet.'),
+    pager(p.page, p.pages, runHref(m.id)),
+    c.steer ? h('details', null, h('summary', null, 'Add your own hypothesis'),
+      h('form', { 'data-form': 'add-hypothesis' },
+        h('label', { for: 'h-title' }, 'Title'), h('input', { id: 'h-title', name: 'title' }),
+        h('label', { for: 'h-summary' }, 'Hypothesis'), h('textarea', { id: 'h-summary', name: 'summary', rows: 3, required: true }),
+        h('label', { for: 'h-rationale' }, 'Rationale'), h('textarea', { id: 'h-rationale', name: 'rationale', rows: 3 }),
+        h('label', { for: 'h-experiment' }, 'Proposed experiment'), h('textarea', { id: 'h-experiment', name: 'experiment', rows: 3 }),
+        h('button', { type: 'submit' }, 'Add hypothesis'))) : null);
+}
+
+export function hypothesisView({ me, meta, detail, tournament, rows = [], error = null, notice = null }) {
+  const x = detail.hypothesis;
+  const titles = new Map(rows.map((y) => [y.id, y.title || y.summary]));
+  const name = (id) => titles.get(id) || id;
+  const c = allowedControls(me, meta);
+  const sources = detail.sources || [];
+  const cluster = (tournament ? tournament.clusters : []).find((k) => k.member_ids.includes(x.id));
+  const history = detail.matches.map((m, i) => [String(i + 1), detail.elo_history[i]]);
+  return h('section', { 'aria-labelledby': 'hyp-h' },
+    h('p', null, h('a', { href: runHref(meta.id) }, 'Back to the run')),
+    h('h1', { id: 'hyp-h' }, x.title || x.summary),
+    h('p', null, unverifiedLabel(), ': not experimentally validated.', ` Status ${x.status}`, x.status_reason ? ` (${x.status_reason})` : '',
+      `, Elo ${x.elo == null ? '-' : Number(x.elo).toFixed(1)}, author ${x.author}`, x.scientist_mark !== 'none' ? `, marked ${x.scientist_mark} by the scientist` : ''),
+    errorBox(error),
+    notice ? h('p', { class: 'notice', role: 'status' }, notice) : null,
+    h('h2', null, 'Summary'), h('p', null, x.summary),
+    x.rationale ? [h('h2', null, 'Rationale'), h('p', null, x.rationale)] : null,
+    x.experiment ? [h('h2', null, 'Proposed experiment'), h('p', null, x.experiment)] : null,
+    h('h2', null, 'Provenance'), provenanceBlock(x.provenance),
+    h('h3', null, 'Lineage'),
+    x.provenance.parent_ids.length ? h('ul', null, x.provenance.parent_ids.map((pid) => h('li', null, h('a', { href: hypHref(meta.id, pid) }, name(pid))))) : h('p', null, 'No parent hypotheses.'),
+    h('h3', null, 'Research direction'), h('p', null, cluster ? `${cluster.label || cluster.id} (${cluster.member_ids.length} hypotheses)` : 'Not clustered yet.'),
+    h('h2', null, 'Sources'),
+    sources.length ? h('ul', null, sources.map((src) => h('li', null, safeUrl(src.url) ? h('a', { href: safeUrl(src.url), rel: 'noopener noreferrer', target: '_blank' }, src.title || src.url) : `${src.title} (${src.url})`))) : h('p', null, 'No sources cited.'),
+    h('h2', null, `Reviews (${detail.reviews.length})`),
+    detail.reviews.map((rv) => h('article', { class: 'review' },
+      h('h3', null, `${rv.kind} review by ${rv.reviewer}: ${rv.verdict}`),
+      h('p', null, Object.entries(rv.scores || {}).map(([k, v]) => `${k} ${v}`).join(', ')),
+      h('p', { class: 'critique' }, rv.critique))),
+    h('h2', null, `Matches (${detail.matches.length})`),
+    detail.matches.map((m) => {
+      const other = m.a_id === x.id ? m.b_id : m.a_id;
+      const outcome = m.winner_id == null ? 'void' : m.winner_id === x.id ? 'won' : 'lost';
+      return h('details', { class: 'match' }, h('summary', null, `${m.format} against `, h('a', { href: hypHref(meta.id, other) }, name(other)), `: ${outcome}`),
+        h('p', { class: 'transcript' }, m.transcript || 'No debate recorded.'));
+    }),
+    history.length ? [h('h2', null, 'Rating history'), ratingChart(history, `Rating history of ${x.id}`),
+      table('Rating history', ['Match', 'Elo after'], history.map(([n, e]) => h('tr', null, h('td', null, n), h('td', { class: 'num' }, Number(e).toFixed(1)))))] : null,
+    c.steer ? h('div', { class: 'steer' },
+      h('h2', null, 'Steer'),
+      h('form', { 'data-form': 'mark' },
+        h('input', { type: 'hidden', name: 'hypothesis_id', value: x.id }),
+        h('label', { for: 'mark' }, 'Mark'),
+        h('select', { id: 'mark', name: 'mark' }, ['preferred', 'rejected', 'none'].map((v) => h('option', { value: v }, v))),
+        h('button', { type: 'submit' }, 'Save mark')),
+      h('form', { 'data-form': 'add-review' },
+        h('input', { type: 'hidden', name: 'hypothesis_id', value: x.id }),
+        h('label', { for: 'verdict' }, 'Verdict'),
+        h('select', { id: 'verdict', name: 'verdict' }, ['pass', 'fail', 'unsafe'].map((v) => h('option', { value: v }, v))),
+        h('label', { for: 'critique' }, 'Critique'), h('textarea', { id: 'critique', name: 'critique', rows: 4, required: true }),
+        h('fieldset', null, h('legend', null, 'Scores (1-5, optional)'),
+          CRITERIA.map((k) => [h('label', { for: `score-${k}` }, k), h('input', { id: `score-${k}`, name: k, type: 'number', min: '1', max: '5' })])),
+        h('button', { type: 'submit' }, 'Add review'))) : null);
+}
+
+export function tournamentView({ meta, tournament, rows, page = 1, error = null }) {
+  const top = rows.filter((x) => x.rank).slice(0, 10).map((x) => x.id);
+  const shown = paginate(tournament.matches, page);
+  const title = new Map(rows.map((x) => [x.id, x.title || x.summary]));
+  const name = (id) => title.get(id) || id;
+  return h('section', { 'aria-labelledby': 'tour-h' },
+    h('p', null, h('a', { href: runHref(meta.id) }, 'Back to the run')),
+    h('h1', { id: 'tour-h' }, `Tournament: ${meta.title || meta.goal_text}`),
+    errorBox(error),
+    h('h2', null, 'Leaderboard'),
+    table('Leaderboard', ['Rank', 'Hypothesis', 'Elo', 'Matches'], rows.filter((x) => x.rank).map((x) =>
+      h('tr', null, h('td', { class: 'num' }, x.rank), h('td', null, h('a', { href: hypHref(meta.id, x.id) }, name(x.id)), ' ', unverifiedLabel()),
+        h('td', { class: 'num' }, x.elo), h('td', { class: 'num' }, x.matches)))),
+    h('h2', null, 'Rating history'),
+    h('p', null, `The top ${Math.min(10, top.length)} hypotheses; each hypothesis page shows its own.`),
+    top.filter((hid) => tournament.elo_history[hid]).map((hid) => [hid, tournament.elo_history[hid]]).map(([hid, pts]) => h('figure', null,
+      ratingChart(pts, `Rating history of ${name(hid)}`),
+      h('figcaption', null, `${name(hid)}: ${pts.map((p) => Number(p[1]).toFixed(1)).join(' → ')}`))),
+    h('h2', null, 'Research directions'),
+    tournament.clusters.length ? h('ul', null, tournament.clusters.map((k) => h('li', null, h('strong', null, k.label || k.id), ': ',
+      k.member_ids.map((id, i) => [i ? ', ' : '', h('a', { href: hypHref(meta.id, id) }, name(id))])))) : h('p', null, 'No clusters yet.'),
+    h('h2', null, `Matches (${tournament.matches.length})`),
+    table('Matches', ['Format', 'Hypothesis A', 'Hypothesis B', 'Winner', 'Debate'], shown.items.map((m) => h('tr', { 'data-match': m.id },
+      h('td', null, m.format), h('td', null, name(m.a_id)), h('td', null, name(m.b_id)),
+      h('td', null, m.winner_id ? `winner: ${name(m.winner_id)}` : 'void'),
+      h('td', null, m.transcript ? h('details', null, h('summary', null, 'Show debate'), h('p', { class: 'transcript' }, m.transcript)) : '-')))),
+    pager(shown.page, shown.pages, `${runHref(meta.id)}/tournament`));
+}
