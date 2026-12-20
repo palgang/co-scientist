@@ -150,6 +150,9 @@ document.addEventListener('submit', async (ev) => {
   const form = ev.target.closest('form[data-form]');
   if (!form) return;
   ev.preventDefault();
+  // A second submit while this form's request runs is ignored here, so only the submit that
+  // ran releases the form.
+  if (form.getAttribute('aria-busy') === 'true') return;
   busy(form, true);
   try {
     await once(`form:${form.dataset.form}`, () => submit(form));
