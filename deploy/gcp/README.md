@@ -12,8 +12,16 @@ Design and decisions: [specs/003-gcp-team-workers](../../specs/003-gcp-team-work
 - Vertex AI access to the models in your configuration: Claude models must be enabled in the
   Model Garden and need quota in the chosen location (a new project starts at zero; request an
   increase on the Quotas page). See [docs/models.md](../../docs/models.md).
-- An OAuth consent screen for the project (IAP uses it to sign members in). For an organization
-  account choose "Internal".
+- Sign-in for members. IAP's Google-managed sign-in admits only accounts in the project's own
+  Google Cloud organization. For anyone else (Gmail accounts, other domains, or a project without
+  an organization), create a custom OAuth client before adding members:
+  1. Google Auth Platform → Branding: app name and support email.
+  2. Audience: External. In Testing status, add each member as a test user (no Google
+     verification needed); publishing the app instead requires verification.
+  3. Clients → Create client → Web application; then add the redirect URI
+     `https://iap.googleapis.com/v1/oauth/clientIds/CLIENT_ID:handleRedirect`.
+  4. Security → Identity-Aware Proxy → Applications → `co-scientist-api` settings → custom OAuth
+     client: enter the client ID and secret. The secret stays in IAP; the scripts never see it.
 
 ## Deploy
 
