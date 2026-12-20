@@ -280,6 +280,12 @@ async def test_steering_a_stopped_run_starts_a_worker_to_apply_it(env: Env) -> N
     await env.work(run_id)
     everything = env.call("GET", f"/api/runs/{run_id}/hypotheses", params={"all": "true"}).json()
     assert "Late idea." in [r["summary"] for r in everything]
+    target = everything[0]["id"]
+    review = {"action": "add_review", "payload": {"hypothesis_id": target, "critique": "Weak mechanism."}}
+    assert env.call("POST", f"/api/runs/{run_id}/steer", json=review).status_code == 202
+    await env.work(run_id)
+    shown = env.call("GET", f"/api/runs/{run_id}/hypotheses/{target}").json()
+    assert "Weak mechanism." in [r["critique"] for r in shown["reviews"]], "a review without a verdict passes"
 
 
 async def test_a_completed_run_takes_no_more_steering(env: Env) -> None:
