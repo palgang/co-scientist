@@ -96,7 +96,8 @@ class ModelResponse(BaseModel):
     stop_detail: str | None = None
     model: str = ""
     dropped_settings: list[str] = Field(default_factory=list)
-    # False when the endpoint returned no token usage: the call is then counted as unpriced.
+    # False when the endpoint returned no token usage: the call is then charged a
+    # conservative estimate (the prompt size and the output ceiling).
     usage_reported: bool = True
     raw: Any = Field(default=None, exclude=True)
 
