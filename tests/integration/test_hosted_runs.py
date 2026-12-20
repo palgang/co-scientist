@@ -278,3 +278,84 @@ def test_unpriced_calls_are_counted_separately(team: Team) -> None:
     team.write_spend("hr_b", MonthSpend(month=month, cost_usd=0.25, unpriced_calls=1, tokens=5))
     total = team.month_spend()
     assert (total.cost_usd, total.unpriced_calls, total.tokens) == (0.75, 3, 15)
+
+
+class LeaseCheckingLauncher(RecordingLauncher):
+    """Records whether the run's lease was still held when the next segment was launched."""
+
+    def __init__(self, team: Team, fail: bool = False) -> None:
+        super().__init__()
+        self.team = team
+        self.fail = fail
+        self.lease_held_at_launch: list[bool] = []
+
+    def launch(self, run_id: str) -> str:
+        from co_scientist.hosted.team import lease_key
+
+        self.lease_held_at_launch.append(self.team.store.get(lease_key(run_id)) is not None)
+        if self.fail:
+            raise RuntimeError("launch failed")
+        return super().launch(run_id)
+
+
+def broken_registry(config: Any) -> ProviderRegistry:
+    raise RuntimeError("provider set-up failed")
+
+
+async def test_failed_segment_launches_a_retry_until_the_run_fails(
+    team: Team, tmp_path: Path
+) -> None:
+    """The worker job has no automatic retries, so the worker launches the retry itself."""
+    launcher = LeaseCheckingLauncher(team)
+    meta = new_run(team)
+    w = Worker(team, builtin_config(), launcher, tmp_path / "w", broken_registry, WorkerOptions())
+    for _ in range(3):
+        with pytest.raises(RuntimeError, match="provider set-up failed"):
+            await w.run_segment(meta.id)
+    assert team.get_run(meta.id).state == HostedState.FAILED
+    assert launcher.launched == [meta.id, meta.id]  # no retry after the last failure
+    assert launcher.lease_held_at_launch == [False, False]
+
+
+async def test_a_failed_retry_launch_does_not_hide_the_original_error(
+    team: Team, tmp_path: Path
+) -> None:
+    launcher = LeaseCheckingLauncher(team, fail=True)
+    meta = new_run(team)
+    w = Worker(team, builtin_config(), launcher, tmp_path / "w", broken_registry, WorkerOptions())
+    with pytest.raises(RuntimeError, match="provider set-up failed"):
+        await w.run_segment(meta.id)
+    assert team.get_run(meta.id).state == HostedState.BETWEEN_SEGMENTS
+
+
+async def test_continuation_is_launched_after_the_lease_is_released(
+    team: Team, tmp_path: Path
+) -> None:
+    launcher = LeaseCheckingLauncher(team)
+    ticks = itertools.count(step=1000.0)
+    meta = new_run(team, max_iterations=2)
+    first = await worker(
+        team, tmp_path, launcher, clock=lambda: next(ticks), segment_seconds=60
+    ).run_segment(meta.id)
+    assert first.state == HostedState.BETWEEN_SEGMENTS, first.status_message
+    assert launcher.lease_held_at_launch == [False]
+
+
+async def test_a_failing_ticker_step_does_not_stop_the_segment(
+    team: Team, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A transient store error in the ticker is logged and retried, not fatal to the run."""
+    real = team.month_spend
+    calls = itertools.count()
+
+    def flaky() -> MonthSpend:
+        if next(calls) == 1:  # the first check inside the ticker
+            raise OSError("bucket unavailable")
+        return real()
+
+    monkeypatch.setattr(team, "month_spend", flaky)
+    meta = await worker(team, tmp_path, RecordingLauncher(), cap_check_every_s=0.0).run_segment(
+        new_run(team).id
+    )
+    assert meta.state == HostedState.COMPLETED, meta.status_message
+    assert next(calls) > 2  # the ticker kept checking after the failure
