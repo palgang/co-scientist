@@ -1,0 +1,29 @@
+# Contract: UI views
+
+Views are addressed by the URL hash so a reload (and sign-in after expiry) returns to the same view.
+Every API call goes to workstream B's API ([003 contracts/api.md](../../003-gcp-team-workers/contracts/api.md)).
+
+| View | Hash | API calls | Shows | Controls |
+|---|---|---|---|---|
+| Runs | `#/` | `GET /api/me`, `GET /api/runs`, `GET /api/settings` | each run's title, owner, state, status message, spend; the month's team spend against the cap | "New run" |
+| New run | `#/new` | `GET /api/settings` (default budget), `POST /api/runs` | form: goal, constraints, preferences, seed ideas (one per line), budget (cost, hours, iterations; default prefilled) | submit; a `409` (cap, concurrency) or `422` is shown with its message |
+| Run | `#/runs/{id}` | `GET /api/runs/{id}` every 3 s while active, `GET /api/runs/{id}/hypotheses` | state and status message (refusal reasons verbatim), budget used/left, tasks by agent, leaderboard, model calls and non-EU processing, withheld count | owner/admin only: pause, resume, delete, add hypothesis, mark, review (on the hypothesis); export MD/JSON for everyone |
+| Hypothesis | `#/runs/{id}/h/{hid}` | `GET /api/runs/{id}/hypotheses/{hid}`, `GET /api/runs/{id}/tournament` | unverified label, summary, rationale, experiment, reviews, matches with outcome and debate, rating history (chart and table), cluster, lineage (parents, links), sources (links), provenance (agent, method, model, prompt version, location, non-EU flag) | owner/admin only: mark preferred/rejected, add review |
+| Tournament | `#/runs/{id}/tournament` | `GET /api/runs/{id}/tournament`, `GET /api/runs/{id}/hypotheses` | leaderboard, rating history per hypothesis, matches (participants, format, winner, debate), clusters as research directions | none |
+
+Rules:
+
+- Controls the API would refuse are not offered: steering, pause, resume and delete appear only for
+  the run's owner or an administrator (`/api/me` role and the run's `owner`), and only in states the
+  API accepts (pause while queued/running/between segments; resume while paused/stopped; steering
+  unless completed, refused, failed or deleted).
+- A refused request still shows the API's `message` (for example when another member changed state).
+- Every hypothesis shown carries "Unverified hypothesis" unless the CLI would show otherwise.
+- `401` or an IAP redirect: "Your session expired" with a link that reloads the view.
+- `404` on a run: "This run no longer exists" (deleted meanwhile).
+- Lists over 50 rows are paginated.
+- A background refresh that fails transiently (network, timeout, rate limit, server error) keeps the
+  view on screen, says so in the live region and tries again at the next interval. A permanent
+  refusal (expired session, lost access, deleted run) replaces the view with its message.
+- A form or control sends one request at a time: a second submit while the first runs is ignored.
+- A malformed link opens its view with the text as given; the API then answers "not found".
