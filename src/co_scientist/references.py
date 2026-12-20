@@ -31,6 +31,17 @@ def _markdown_text(text: str) -> str:
     return text.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
 
 
+def markdown_url(url: str) -> str:
+    # Percent-encode what would end or split a Markdown link destination.
+    return (
+        url.replace(" ", "%20")
+        .replace("(", "%28")
+        .replace(")", "%29")
+        .replace("<", "%3C")
+        .replace(">", "%3E")
+    )
+
+
 def source_text(source: SourceRecord | None, style: Style) -> str:
     """One reference: title (or URL) as a Markdown link or as `title (url)`."""
     if source is None:
@@ -39,7 +50,7 @@ def source_text(source: SourceRecord | None, style: Style) -> str:
     if not _is_http(source.url):
         return title
     if style == "markdown":
-        return f"[{_markdown_text(title)}]({source.url})"
+        return f"[{_markdown_text(title)}]({markdown_url(source.url)})"
     return title if title == source.url else f"{title} ({source.url})"
 
 

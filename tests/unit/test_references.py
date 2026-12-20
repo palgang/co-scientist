@@ -58,6 +58,14 @@ def test_a_source_without_an_http_url_is_shown_without_a_link() -> None:
     assert references.link_sources(NO_LINK, _sources(), "plain") == "Odd source"
 
 
+def test_markdown_links_survive_parentheses_and_spaces_in_urls() -> None:
+    wiki = SourceRecord(
+        id=KNOWN, run_id="run_x", url="https://en.wikipedia.org/wiki/Foo_(bar) x", title="Foo"
+    )
+    out = references.link_sources(f"see {KNOWN}.", {KNOWN: wiki}, "markdown")
+    assert out == "see [Foo](https://en.wikipedia.org/wiki/Foo_%28bar%29%20x)."
+
+
 def test_plain_style_shows_title_and_url() -> None:
     text = f"e.g., {KNOWN}, {UNKNOWN}"
     out = references.link_sources(text, _sources(), "plain")

@@ -17,7 +17,13 @@ from co_scientist.models.review import Review, ReviewVerdict
 from co_scientist.models.run import Run
 from co_scientist.models.telemetry import ModelCallRecord, SourceRecord
 from co_scientist.models.tournament import Cluster, MetaReview, TournamentMatch, current_clusters
-from co_scientist.references import SOURCE_ID, UNAVAILABLE_SOURCE, link_sources, truncate
+from co_scientist.references import (
+    SOURCE_ID,
+    UNAVAILABLE_SOURCE,
+    link_sources,
+    markdown_url,
+    truncate,
+)
 
 UNVERIFIED_NOTE = (
     "All hypotheses below are machine-generated and unverified. They have not been validated "
@@ -165,7 +171,7 @@ def _citation(data: RunExport, ref: str) -> str:
         shown = UNAVAILABLE_SOURCE if SOURCE_ID.fullmatch(ref) else ref
         return f"{shown} (unverified: not retrieved during the run)"
     title = source.title or source.url or source.id
-    return f"[{title}]({source.url})" if source.url else title
+    return f"[{title}]({markdown_url(source.url)})" if source.url else title
 
 
 def _readable(data: RunExport, text: str) -> str:
