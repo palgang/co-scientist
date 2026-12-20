@@ -71,8 +71,8 @@ the documented access table.
    is created for it.
 3. **Given** a member who does not own a run, **When** they view it, **Then** they can; **When** they
    try to steer, stop or delete it, **Then** they are refused.
-4. **Given** an administrator, **When** they manage the team list, the default budget, the team cap
-   or the region allow-list, **Then** the change takes effect and is recorded with who made it.
+4. **Given** an administrator, **When** they manage the team list, the default budget or the team
+   cap, **Then** the change takes effect and is recorded with who made it.
 
 ---
 
@@ -198,8 +198,8 @@ follow the documented steps; teardown lists every created resource and how it is
 - **FR-B12**: Each run MUST record its owner. Access rules (view, steer, stop, delete, export, admin
   settings) per role MUST be documented and enforced: members view all runs and change only their
   own; administrators may change any run and the team settings.
-- **FR-B13**: Administrative changes (team list, default budget, team cap, region allow-list) MUST be
-  recorded with who made them and when.
+- **FR-B13**: Administrative changes (team list, default budget, team cap) MUST be recorded with who
+  made them and when.
 
 **API**
 
@@ -210,9 +210,10 @@ follow the documented steps; teardown lists every created resource and how it is
 
 **Data and residency**
 
-- **FR-B16**: All data MUST be stored and processed in EU locations, and model calls MUST follow the
-  region policy of `specs/002-vertex-model-gateway/` (non-EU only for administrator allow-listed
-  models, recorded per call).
+- **FR-B16**: The deployment MUST place storage and compute in EU locations by default, and every
+  model call MUST record where it was processed (`specs/002-vertex-model-gateway/`). EU is a
+  preference, not a hard constraint (requester, 2026-12-20): enforcing it with the region policy is
+  an administrator's opt-in.
 - **FR-B17**: The persistence choice MUST be documented with its schema changes and migration from
   the CLI's workspace format (or a documented incompatibility).
 
@@ -232,8 +233,8 @@ follow the documented steps; teardown lists every created resource and how it is
 - **Run** (extended): adds owner, budget source (member or default), worker state (queued, running,
   between executions, finished, stopped, failed) and resume count.
 - **Worker lease**: which worker execution may currently make progress on a run, and until when.
-- **Team settings**: default run budget, monthly cap, team list and region allow-list, each change
-  with an audit entry.
+- **Team settings**: default run budget, monthly cap and team list, each change with an audit
+  entry. The region policy stays in the deployment's configuration file.
 - **Monthly spend**: priced spend, unpriced call count and tokens for the current month.
 
 ## Success Criteria *(mandatory)*

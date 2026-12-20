@@ -8,9 +8,11 @@
 
 **Input**: GitHub issue #24 (workstream A of epic #23): "Route model calls through GCP (Vertex) with a
 region allow-list and per-model opt-in for non-EU, with capability profiles and cost recording."
-Decisions from the epic's discussion: the gateway is GCP-managed; any model available in GCP should
-be reachable, including non-EU ones, but EU is the default and non-EU routes are refused unless an
-administrator opts in per model.
+Decisions from the epic's discussion: the gateway is GCP-managed (Vertex AI, confirmed
+2026-12-20); any model available in GCP should be reachable, including non-EU ones. EU processing is
+a preference, not a hard constraint (requester, 2026-12-20): the shipped configuration uses EU
+locations, every call records where it ran, and refusing non-EU routes is an opt-in policy an
+administrator can switch on later.
 
 ## Context
 
@@ -58,23 +60,24 @@ key, and recorded provider, model and location.
 
 ---
 
-### User Story 2 - Keep research data in the EU unless an administrator opts in (Priority: P1)
+### User Story 2 - Prefer the EU, and be able to enforce it later (Priority: P2)
 
-The team's research goals and hypotheses must be processed in the EU. An administrator can still
-make a model that GCP only serves outside the EU available, one model at a time, knowing it is an
-exception.
+The team prefers its research goals and hypotheses to be processed in the EU but has no hard
+constraint today. The shipped configuration uses EU locations. An administrator who later needs a
+guarantee switches on a region policy, which refuses non-EU routes except models they allow-list
+one at a time.
 
-**Why this priority**: EU processing is a stated requirement of the epic, and refusing by default
-is what makes the opt-in meaningful.
+**Why this priority**: EU is a preference, so the default deployment does not depend on the
+policy; it is cheap to build now and avoids retrofitting enforcement later.
 
-**Independent Test**: With the default policy, configure a profile whose location is outside the
+**Independent Test**: With the policy switched on, configure a profile whose location is outside the
 EU and check that `models check` and `run start` both refuse it with a message naming the profile,
 the model and the location. Add that model to the administrator's allow-list and check that it is
 accepted, marked as non-EU, and that a run using it says so in its provenance.
 
 **Acceptance Scenarios**:
 
-1. **Given** the default region policy, **When** a profile's route uses a location outside the EU,
+1. **Given** the region policy is switched on, **When** a profile's route uses a location outside the EU,
    including a global endpoint that may process anywhere, **Then** the configuration is refused
    before any model call, with an error naming the profile, model and location.
 2. **Given** an administrator has allow-listed one model at one non-EU location, **When** a profile
