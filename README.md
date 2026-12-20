@@ -115,6 +115,26 @@ air-gapped setup, and Vertex AI on Google Cloud), and [`docs/models.md`](docs/mo
 providers, capability fallbacks, cost reporting, and using Vertex AI as the model gateway with an
 optional EU region policy.
 
+## Team deployment on Google Cloud
+
+A team can share one deployment in a GCP project: members sign in with their Google accounts
+through Identity-Aware Proxy, start runs that work for hours, and steer, pause, resume or delete
+them through the team API. Runs execute in Cloud Run job executions that end after a few hours and
+continue in a new one, so nothing is billed while no run is active. Models are reached through
+Vertex AI with the deployment's own service identity, so no API keys are stored.
+
+```bash
+PROJECT=my-project deploy/gcp/deploy.sh --admin you@example.com --config examples/config/vertex-eu.toml
+PROJECT=my-project deploy/gcp/team.sh add colleague@example.com
+PROJECT=my-project deploy/gcp/teardown.sh
+```
+
+Every run has a budget (the team's default unless the member sets one), and a team-wide monthly
+cap (20 USD by default) refuses new runs and stops running ones once it is reached. Every member
+can see every run; only its owner or an administrator can change it. Resources, permissions,
+costs at rest and teardown are in [`deploy/gcp/README.md`](deploy/gcp/README.md); the API is in
+[`specs/003-gcp-team-workers/contracts/api.md`](specs/003-gcp-team-workers/contracts/api.md).
+
 ## How it works
 
 ![Agents setup: the scientist drives the supervisor through the CLI; the supervisor dispatches tasks to six specialized agents, which call per-agent model providers and literature sources and write to the SQLite workspace](docs/diagrams/agents-setup.drawio.svg)
@@ -170,7 +190,9 @@ claim about hypothesis quality.
 | `src/co_scientist/supervisor/` | The run loop, task queue and budget tracking |
 | `src/co_scientist/providers/` | Provider adapters, the capability check and the tool loop |
 | `src/co_scientist/memory/` | The SQLite workspace |
-| `src/co_scientist/steering.py`, `cli.py`, `export.py` | Scientist steering, the CLI and exports |
+| `src/co_scientist/steering.py`, `cli.py`, `export.py`, `views.py` | Scientist steering, the CLI, exports and the views the CLI and API share |
+| `src/co_scientist/hosted/` | The team deployment: API, run workers, storage, access |
+| `deploy/gcp/` | Deployment, team access and teardown scripts for Google Cloud |
 | `docs/models.md`, `docs/evaluation.md` | Model configuration; the evaluation protocol |
 | `docs/development.md` | Local checks and how CI works |
 | `docs/diagrams/` | The draw.io diagrams of the agents setup and the run flow |

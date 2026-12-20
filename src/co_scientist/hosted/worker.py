@@ -177,8 +177,7 @@ class Worker:
             seg.meta = self.team.update_run(seg.meta.id, _starting)
             ticker = asyncio.create_task(self._tick(seg, deadline, settings.monthly_cap_usd))
             try:
-                assert seg.run_id is not None
-                run = await supervisor.execute(seg.run_id)
+                run = await supervisor.execute(_planned(seg))
             finally:
                 ticker.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -223,12 +222,12 @@ class Worker:
 
     def _apply_cap(self, seg: _Segment, cap: float) -> bool:
         """Lower the run's cost limit to what the team has left this month (research R5)."""
-        assert seg.run_id is not None
+        run_id = _planned(seg)
         own_spent = self._write_spend(seg).cost_usd
         team_spent = self.team.month_spend().cost_usd
         seg.others_spent = team_spent - own_spent
         remaining = max(0.0, cap - team_spent)
-        run = seg.memory.get(Run, seg.run_id)
+        run = seg.memory.get(Run, run_id)
         own = seg.meta.budget.max_cost_usd
         limit = run.usage.cost_usd + remaining
         cap_binding = own is None or limit < own
@@ -293,13 +292,13 @@ class Worker:
             self.team.store.delete(key)
 
     def _apply(self, seg: _Segment, request: SteeringRequest) -> str:
-        assert seg.run_id is not None
+        run_id = _planned(seg)
         p = request.payload
         try:
             if request.action == "add_hypothesis":
                 h = steering.add_hypothesis(
                     seg.memory,
-                    seg.run_id,
+                    run_id,
                     summary=str(p.get("summary", "")),
                     rationale=str(p.get("rationale", "")),
                     experiment=str(p.get("experiment", "")),
@@ -321,7 +320,7 @@ class Worker:
                 )
                 return control.outcome or "queued for the running supervisor"
             if request.action == "pause":
-                steering.request_pause(seg.memory, seg.run_id)
+                steering.request_pause(seg.memory, run_id)
                 return "pause requested"
         except (steering.SteeringError, KeyError, ValueError) as exc:
             return f"refused: {exc}"
@@ -416,6 +415,12 @@ class Worker:
                 m.status_message = f"retrying after {type(exc).__name__}"
 
         self.team.update_run(seg.meta.id, failed)
+
+
+def _planned(seg: _Segment) -> str:
+    if seg.run_id is None:
+        raise RuntimeError(f"run {seg.meta.id} has no planned workspace run yet")
+    return seg.run_id
 
 
 def _status(meta: RunMeta, state: HostedState, message: str) -> None:

@@ -132,6 +132,15 @@ No command-line option or run setting relaxes the policy. A run that used an all
 route says so in `status`, in its export and in the provenance of the hypotheses it produced. The
 full rules are in [the gateway configuration contract](../specs/002-vertex-model-gateway/contracts/config.md).
 
+### Vertex AI in a team deployment
+
+In the [team deployment](../deploy/gcp/README.md), workers call Vertex AI as their own service
+account (`co-scientist-worker`, with `roles/aiplatform.user`), so the configuration needs no
+credentials at all. Pass the configuration file to `deploy.sh --config`; it is stored in the
+deployment's bucket as `team/co-scientist.toml` and read by every worker, so `models check` and
+the region policy apply to the deployment exactly as they do locally. Set each profile's
+`project_id` to the deployment's project.
+
 ## Cost and budgets
 
 Claude model prices are built in; any other model is "unknown price" unless the profile sets

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
@@ -81,7 +82,8 @@ def launcher_from_env(
 
 
 def workdir_from_env(env: Mapping[str, str] | None = None) -> Path:
-    return Path(_env(env).get(WORKDIR_ENV, "/tmp/co-scientist"))  # noqa: S108 - container scratch
+    default = Path(tempfile.gettempdir()) / "co-scientist"
+    return Path(_env(env).get(WORKDIR_ENV, str(default)))
 
 
 def deployment_config(team: Team, path: Path | None) -> AppConfig:
