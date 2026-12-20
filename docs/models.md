@@ -136,4 +136,6 @@ full rules are in [the gateway configuration contract](../specs/002-vertex-model
 
 Claude model prices are built in; any other model is "unknown price" unless the profile sets
 `pricing`. Runs with unknown-price models still honour token, time and iteration budgets, and the
-number of unpriced calls is reported.
+number of unpriced calls is reported. A call whose endpoint returns no token usage is charged a
+conservative estimate, about one token per three characters of the prompt plus the call's full
+`max_tokens` (or the model's output ceiling), so it still counts against token and cost budgets.

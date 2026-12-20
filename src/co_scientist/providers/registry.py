@@ -3,6 +3,7 @@ that handles structured output, tool loops, telemetry and budget (FR-023 to FR-0
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -320,6 +321,8 @@ class AgentLLM:
         self.task_id = task_id
         self.mode = structured_mode(profile)
         self.route = call_route(profile, region_policy)
+        # Characters of the prompt being sent, for estimating calls whose usage is not reported.
+        self._sent_chars = 0
 
     def _record_error(self, exc: Exception, duration_ms: int) -> None:
         """A failed call is audited too, so cost and debugging see every attempt (FR-022).
@@ -348,10 +351,20 @@ class AgentLLM:
 
     def _record(self, response: ModelResponse, duration_ms: int) -> None:
         usage = response.usage
+        if not response.usage_reported:
+            # An endpoint that omits usage must not escape the run budget (Principle VI): charge
+            # at least a token per three characters sent and the most the call could produce.
+            ceiling = self.settings.max_tokens or self.profile.capabilities.max_output_tokens
+            usage = usage.model_copy(
+                update={
+                    "input_tokens": max(usage.input_tokens, math.ceil(self._sent_chars / 3)),
+                    "output_tokens": max(usage.output_tokens, ceiling),
+                }
+            )
         pricing = self.profile.pricing
         cost = (
             pricing.cost(usage.input_tokens, usage.output_tokens, usage.cache_read_tokens)
-            if pricing and response.usage_reported
+            if pricing
             else None
         )
         self.recorder(
@@ -398,6 +411,7 @@ class AgentLLM:
                     name=schema.__name__, json_schema=json_schema, mode="json_mode"
                 )
         responses: list[ModelResponse] = []
+        self._sent_chars = len(full_system) + len(user)
 
         def hook(response: ModelResponse, duration_ms: int) -> None:
             responses.append(response)

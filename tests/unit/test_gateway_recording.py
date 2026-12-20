@@ -6,7 +6,13 @@ import pytest
 from pydantic import BaseModel
 
 from co_scientist.models.base import AgentName
-from co_scientist.models.model_config import ModelKind, ModelProfile, Pricing, RegionPolicy
+from co_scientist.models.model_config import (
+    ModelKind,
+    ModelProfile,
+    ModelSettings,
+    Pricing,
+    RegionPolicy,
+)
 from co_scientist.models.telemetry import ModelCallRecord
 from co_scientist.providers.base import ModelResponse, ProviderError, Usage
 from co_scientist.providers.fake import FakeModelProvider
@@ -80,13 +86,27 @@ async def test_unknown_price_stays_unknown() -> None:
     assert calls[0].estimated_cost_usd is None
 
 
-async def test_unreported_usage_is_unpriced_even_with_a_price() -> None:
+async def test_unreported_usage_is_charged_a_conservative_estimate() -> None:
+    """An endpoint that omits usage must still count against the run budget (Principle VI)."""
     calls: list[ModelCallRecord] = []
     price = Pricing(input_per_mtok=1.0, output_per_mtok=1.0)
-    llm = llm_for(gateway("eu", price), reply(usage=Usage(), reported=False), calls)
-    await llm.structured("s", "u", Answer)
-    assert calls[0].usage_reported is False
+    profile = gateway("eu", price).model_copy(update={"defaults": ModelSettings(max_tokens=1000)})
+    llm = llm_for(profile, reply(usage=Usage(), reported=False), calls)
+    await llm.structured("s" * 3000, "u" * 3000, Answer)
+    (call,) = calls
+    assert call.usage_reported is False
+    assert call.output_tokens == 1000  # the most the call could have produced
+    assert call.input_tokens >= 2000  # at least one token per three characters sent
+    assert call.estimated_cost_usd == pytest.approx((call.input_tokens + 1000) / 1_000_000)
+
+
+async def test_unreported_usage_without_a_price_still_counts_tokens() -> None:
+    calls: list[ModelCallRecord] = []
+    await llm_for(gateway("eu"), reply(usage=Usage(), reported=False), calls).structured(
+        "s", "u", Answer
+    )
     assert calls[0].estimated_cost_usd is None
+    assert calls[0].output_tokens > 0
 
 
 async def test_allow_listed_non_eu_call_is_marked_non_eu() -> None:
@@ -134,3 +154,28 @@ async def test_embedding_calls_record_route() -> None:
     )
     await client.embed(["a"])
     assert calls[0].location == "eu" and calls[0].region_class == RegionClass.EU
+
+
+async def test_usage_less_endpoint_still_exhausts_the_cost_budget() -> None:
+    """Calls to an endpoint that never reports usage still stop the run at its cost limit."""
+    from co_scientist.models.run import Budget
+    from co_scientist.supervisor.budget import BudgetTracker
+
+    tracker = BudgetTracker(Budget(max_cost_usd=0.002))
+    price = Pricing(input_per_mtok=1.0, output_per_mtok=1.0)
+    profile = gateway("eu", price).model_copy(update={"defaults": ModelSettings(max_tokens=1000)})
+
+    def charge(call: ModelCallRecord) -> None:
+        tracker.record(call.input_tokens + call.output_tokens, call.estimated_cost_usd)
+
+    llm = AgentLLM(
+        agent=AgentName.GENERATION,
+        profile=profile,
+        provider=FakeModelProvider(profile, responder=reply(usage=Usage(), reported=False)),
+        settings=profile.defaults,
+        recorder=charge,
+    )
+    assert tracker.exhausted() is None
+    for _ in range(2):
+        await llm.structured("s", "u", Answer)
+    assert tracker.exhausted() is not None
