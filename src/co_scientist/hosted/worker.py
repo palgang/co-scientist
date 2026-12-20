@@ -143,22 +143,39 @@ class Worker:
             lease=lease,
             run_id=meta.run_id,
         )
+        continue_run = False
         try:
             if meta.state not in ACTIVE:
                 # Paused, stopped or completed: only apply steering sent since.
                 self._apply_inbox(seg)
                 self._save(seg)
                 return self.team.get_run(run_id)
-            return await self._execute(seg)
+            meta = await self._execute(seg)
+            continue_run = meta.state == HostedState.BETWEEN_SEGMENTS
+            return meta
         except LeaseLost:
             log.warning("run %s: lease lost; this execution stops without writing", run_id)
             return self.team.get_run(run_id)
         except Exception as exc:
-            self._record_failure(seg, exc)
+            continue_run = self._record_failure(seg, exc)
             raise
         finally:
             lease.release()
             memory.close()
+            # Only after the lease is released, so the next segment can take it at once.
+            if continue_run:
+                self._launch_next(run_id)
+
+    def _launch_next(self, run_id: str) -> None:
+        """Start the next segment. The worker job has no automatic retries, so a failed segment
+        is retried this way too. A launch error is logged, never raised, so it cannot hide the
+        segment's own outcome; the run then waits between segments for a resume."""
+        try:
+            execution = self.launcher.launch(run_id)
+        except Exception:
+            log.exception("run %s: could not launch the next segment", run_id)
+            return
+        log.info("run %s: launched %s", run_id, execution)
 
     # the segment -----------------------------------------------------------------------
     async def _execute(self, seg: _Segment) -> RunMeta:
@@ -239,31 +256,42 @@ class Worker:
         return cap_binding
 
     async def _tick(self, seg: _Segment, deadline: float, cap: float) -> None:
-        clock = self.options.clock
+        """Run the ticker until cancelled. A lost lease pauses the run and ends the ticker; any
+        other error (a transient bucket failure, say) is logged and the step retried next tick,
+        so the supervisor never runs on without lease renewal or deadline checks."""
         while True:
             await asyncio.sleep(self.options.tick_s)
             try:
-                seg.lease.renew()
+                await self._tick_once(seg, deadline, cap)
             except LeaseLost:
                 seg.lost = True
                 self._request_pause(seg, "lease")
                 return
-            self._apply_inbox(seg)
-            now = clock()
-            if now >= deadline:
-                self._request_pause(seg, "segment")
-            if now - seg.last_cap_check >= self.options.cap_check_every_s:
-                seg.last_cap_check = now
-                own_spent = self._write_spend(seg).cost_usd
-                team_spent = self.team.month_spend().cost_usd
-                # The segment's cost limit already covers this run's own spend; pause only
-                # when other runs used the team's remainder after the segment started.
-                if team_spent >= cap and team_spent - own_spent > seg.others_spent:
-                    self._request_pause(seg, "cap")
-                if self.team.get_run(seg.meta.id).state == HostedState.DELETED:
-                    self._request_pause(seg, "deleted")
-            if now - seg.last_snapshot >= self.options.snapshot_every_s:
-                self._save(seg)
+            except Exception:
+                log.exception("run %s: ticker step failed; retrying", seg.meta.id)
+
+    async def _tick_once(self, seg: _Segment, deadline: float, cap: float) -> None:
+        # Bucket calls run in a thread so they do not stall the supervisor's model calls. The
+        # workspace itself is only touched on this thread: its SQLite connection is not shared.
+        await asyncio.to_thread(seg.lease.renew)
+        self._apply_inbox(seg)
+        now = self.options.clock()
+        if now >= deadline:
+            self._request_pause(seg, "segment")
+        if now - seg.last_cap_check >= self.options.cap_check_every_s:
+            seg.last_cap_check = now
+            own_spent = self._write_spend(seg).cost_usd
+            team_spent = (await asyncio.to_thread(self.team.month_spend)).cost_usd
+            # The segment's cost limit already covers this run's own spend; pause only
+            # when other runs used the team's remainder after the segment started.
+            if team_spent >= cap and team_spent - own_spent > seg.others_spent:
+                self._request_pause(seg, "cap")
+            current = await asyncio.to_thread(self.team.get_run, seg.meta.id)
+            if current.state == HostedState.DELETED:
+                self._request_pause(seg, "deleted")
+        if now - seg.last_snapshot >= self.options.snapshot_every_s:
+            await asyncio.to_thread(self._upload, seg)
+            self._after_upload(seg)
 
     def _request_pause(self, seg: _Segment, reason: str) -> None:
         if seg.pause_reason is not None or seg.run_id is None:
@@ -335,12 +363,23 @@ class Worker:
     def _save(self, seg: _Segment) -> None:
         if seg.lost:
             return
+        self._upload(seg)
+        self._after_upload(seg)
+
+    def _upload(self, seg: _Segment) -> None:
+        """Upload a snapshot; it reads the database through its own connection."""
+        if seg.lost:
+            return
         try:
             seg.writer.upload(seg.db_path)
         except PreconditionFailed as exc:
             seg.lost = True
             raise LeaseLost("snapshot was written by another worker") from exc
         seg.last_snapshot = self.options.clock()
+
+    def _after_upload(self, seg: _Segment) -> None:
+        if seg.lost:
+            return
         spend = self._write_spend(seg)
         progress = _progress(seg)
 
@@ -391,11 +430,10 @@ class Worker:
         meta = self.team.update_run(seg.meta.id, finish)
         if meta.state == HostedState.DELETED:
             self.team.delete_run_data(meta.id)
-        elif meta.state == HostedState.BETWEEN_SEGMENTS:
-            self.launcher.launch(meta.id)
         return meta
 
-    def _record_failure(self, seg: _Segment, exc: Exception) -> None:
+    def _record_failure(self, seg: _Segment, exc: Exception) -> bool:
+        """Count the failure; True when the run should be retried in a new segment."""
         log.exception("run %s: segment failed", seg.meta.id)
         with contextlib.suppress(Exception):
             self._save(seg)
@@ -414,7 +452,7 @@ class Worker:
                 m.state = HostedState.BETWEEN_SEGMENTS
                 m.status_message = f"retrying after {type(exc).__name__}"
 
-        self.team.update_run(seg.meta.id, failed)
+        return self.team.update_run(seg.meta.id, failed).state == HostedState.BETWEEN_SEGMENTS
 
 
 def _planned(seg: _Segment) -> str:

@@ -46,9 +46,11 @@ decisions, make it work first, tighten later.
 
 Segments: a worker execution runs until a soft deadline (default 4 h, below the job's task
 timeout), asks the supervisor to pause (existing `RunControl` pause), uploads the snapshot and
-starts the next execution for the same run. A crash or a hard timeout is retried by Cloud Run
-(`maxRetries`), and the retry resumes from the last snapshot: the existing supervisor already
-re-queues tasks that were running (Principle VI), so completed tasks are never repeated. A run
+starts the next execution for the same run, after releasing the run's lease. A segment that fails
+with an error records the failure and launches its own retry the same way; the job itself runs
+with no Cloud Run retries, so a failure is never retried twice. The retry resumes from the last
+snapshot: the existing supervisor already re-queues tasks that were running (Principle VI), so
+completed tasks are never repeated. A run
 whose segments fail `max_consecutive_failures` times in a row (default 3) is marked failed.
 
 ## R3. Run state (the main open question of the epic)
