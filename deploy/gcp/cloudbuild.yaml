@@ -1,0 +1,7 @@
+# Builds the image from the repository root: gcloud builds submit --config deploy/gcp/cloudbuild.yaml
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "deploy/gcp/Dockerfile", "-t", "${_IMAGE}", "."]
+images: ["${_IMAGE}"]
+options:
+  logging: CLOUD_LOGGING_ONLY   # the build identity writes logs; no log bucket needed

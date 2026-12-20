@@ -22,6 +22,22 @@ re-resolving. After changing dependencies in `pyproject.toml`, run `uv lock` and
 The test suite runs offline. Tests that call real model APIs are marked `live` and skipped unless
 `pytest --live` is given; run those yourself, with your own credentials, when a change needs them.
 
+### Running the team API locally
+
+The `hosted` extra (FastAPI, uvicorn and the Vertex client) serves the team API. Without GCP,
+point it at a local folder as its bucket and give it a fixed development user, which is refused
+with a Cloud Storage bucket:
+
+```bash
+CO_SCIENTIST_HOSTED_STORE=file:///tmp/cs-bucket CO_SCIENTIST_DEV_USER=you@example.com \
+CO_SCIENTIST_ADMINS=you@example.com uv run --locked co-scientist hosted serve
+```
+
+Runs started through it are worked on by local `co-scientist hosted worker` processes, which call
+the configured models (pass `--config` before `hosted`). The environment variables are listed in
+`src/co_scientist/hosted/runtime.py`. Deployment to GCP is in
+[`deploy/gcp/README.md`](../deploy/gcp/README.md).
+
 ### Test coverage
 
 `pytest-cov` measures line and branch coverage of `src/co_scientist` only; the settings are under
@@ -106,7 +122,7 @@ It covers two ecosystems at the repository root, and one CI tool:
 - **GitHub Actions** (`github-actions`): the SHA pins in `.github/workflows/`, as described under
   [Continuous integration](#continuous-integration). Prefix `ci:`.
 - **Python** (`uv`): `pyproject.toml` and `uv.lock`. This includes the runtime `dependencies`, the
-  optional `gemini` and `vertex` extras under `[project.optional-dependencies]`, and the `dev` group under
+  optional `gemini`, `vertex` and `hosted` extras under `[project.optional-dependencies]`, and the `dev` group under
   `[dependency-groups]`. Prefixes: `deps:` for runtime and optional dependencies, and
   `deps-dev:` for the dev group.
 - **pip-audit** (`pip`, in `.github/security/pip-audit/`): the hash-pinned requirements of the
@@ -371,8 +387,8 @@ Dependabot can't update the binary. To move to a new release:
 
 pip-audit checks every package pinned in `uv.lock` against the advisories in the PyPI JSON API
 (the PyPA advisory database, also published through OSV). It covers the runtime dependencies,
-the `gemini` and `vertex` extras and the `dev` group, direct and transitive. The report's
-"optional (gemini)" label covers both extras.
+the `gemini`, `vertex` and `hosted` extras and the `dev` group, direct and transitive. The report's
+"optional (gemini)" label covers all three extras.
 
 It audits the lock file as it is. The job exports `uv.lock` with
 `uv export --locked --all-extras --all-groups --no-emit-project`, which fails rather than
