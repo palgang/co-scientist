@@ -384,3 +384,93 @@ async def test_a_renewal_in_flight_cannot_outlive_the_segment(
     assert meta.state == HostedState.COMPLETED, meta.status_message
     await asyncio.sleep(0.3)  # let any renewal still in its thread finish
     assert team.store.get(lease_key(meta.id)) is None
+
+
+async def test_steering_is_applied_once_when_clearing_the_inbox_fails(
+    team: Team, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A store error after a request was applied must not apply it again on the retry."""
+    meta = new_run(team)
+    team.send(
+        SteeringRequest(
+            run_id=meta.id,
+            actor="ann@lab.eu",
+            action="add_hypothesis",
+            payload={"summary": "Transporter phosphorylation gates uptake under drought."},
+        )
+    )
+    real_delete = team.store.delete
+    failures = iter([True])
+
+    def delete(key: str, *args: Any, **kwargs: Any) -> None:
+        if "/inbox/" in key and next(failures, False):
+            raise OSError("bucket unavailable")
+        real_delete(key, *args, **kwargs)
+
+    monkeypatch.setattr(team.store, "delete", delete)
+    launcher = RecordingLauncher()
+    result = None
+    for attempt in range(3):  # a failed segment is retried, as the launcher would
+        try:
+            result = await worker(team, tmp_path / f"w{attempt}", launcher).run_segment(meta.id)
+        except OSError:
+            continue
+        if result.state == HostedState.COMPLETED:
+            break
+    assert result is not None and result.state == HostedState.COMPLETED, result
+    memory = workspace(team, tmp_path, result)
+    assert memory is not None
+    mine = [
+        h
+        for h in memory.list(Hypothesis, run_id=result.run_id)
+        if h.author == HypothesisAuthor.SCIENTIST
+    ]
+    assert len(mine) == 1
+    assert team.inbox(meta.id) == []
+
+
+async def test_steering_is_not_reapplied_when_recording_its_outcome_fails(
+    team: Team, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The outcome write failing after the request was applied fails the segment; the retry
+    finds the claim and does not add the hypothesis a second time."""
+    meta = new_run(team)
+    request = SteeringRequest(
+        run_id=meta.id,
+        actor="ann@lab.eu",
+        action="add_hypothesis",
+        payload={"summary": "Transporter phosphorylation gates uptake under drought."},
+    )
+    team.send(request)
+    real_put = team.store.put
+    failures = iter([True])
+
+    def put(key: str, data: bytes, if_generation_match: int | None = None) -> int:
+        if key.endswith(f"/steering/{request.id}.json"):
+            outcome = SteeringRequest.model_validate_json(data).payload.get("outcome")
+            if outcome != "pending" and next(failures, False):
+                raise OSError("bucket unavailable")  # applied, but its outcome is not recorded
+        return real_put(key, data, if_generation_match)
+
+    monkeypatch.setattr(team.store, "put", put)
+    launcher = RecordingLauncher()
+    result = None
+    for attempt in range(3):
+        try:
+            result = await worker(team, tmp_path / f"w{attempt}", launcher).run_segment(meta.id)
+        except OSError:
+            continue
+        if result.state == HostedState.COMPLETED:
+            break
+    assert result is not None and result.state == HostedState.COMPLETED, result
+    memory = workspace(team, tmp_path, result)
+    assert memory is not None
+    mine = [
+        h
+        for h in memory.list(Hypothesis, run_id=result.run_id)
+        if h.author == HypothesisAuthor.SCIENTIST
+    ]
+    assert len(mine) == 1
+    blob = team.store.get(f"runs/{meta.id}/steering/{request.id}.json")
+    assert blob is not None
+    assert SteeringRequest.model_validate_json(blob.data).payload["outcome"] != "pending"

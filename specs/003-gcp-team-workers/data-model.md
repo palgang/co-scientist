@@ -60,7 +60,11 @@ as a snapshot object. Every hosted object carries `schema: 1`; a reader refuses 
 
 `id`, `run_id`, `actor`, `at`, `action` (`add_hypothesis`, `add_review`, `mark`, `pause`,
 `resume`), `payload` (the same fields as the CLI command). The worker records the outcome in the
-workspace as it does for CLI steering; the inbox object is deleted once applied.
+workspace as it does for CLI steering, and copies the request with its `outcome` to
+`runs/<id>/steering/<request id>.json`; the inbox object is deleted once applied. A request is
+applied at most once: that copy is written with outcome `pending` before the request is applied,
+so a retry after a store error does not apply it again. A `pending` copy left by a worker that
+stopped is reported as "outcome unknown" rather than applied a second time.
 
 ## MonthSpend
 

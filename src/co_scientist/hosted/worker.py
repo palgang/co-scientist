@@ -55,6 +55,11 @@ RegistryFactory = Callable[[AppConfig], ProviderRegistry]
 # Budget limits must be positive: a run with nothing left gets this, so the supervisor stops at
 # once and still writes its meta-review and overview from what exists (FR-014).
 NOTHING_LEFT = 1e-9
+# Outcomes of a steering request that was claimed but whose result is not (yet) known.
+PENDING = "pending"
+INTERRUPTED = (
+    "outcome unknown: the worker stopped while applying it; check the run before resending"
+)
 
 
 def default_registry(config: AppConfig) -> ProviderRegistry:
@@ -85,6 +90,7 @@ class _Segment:
     last_cap_check: float = 0.0
     others_spent: float = 0.0
     steering_errors: list[str] = field(default_factory=list)
+    applied: dict[str, str] = field(default_factory=dict)  # request id -> outcome, this segment
     # Serialises lease and snapshot writes. Cancelling the ticker does not stop a call it runs in
     # a thread, so the segment's own release and final upload wait for one still in flight.
     io: threading.Lock = field(default_factory=threading.Lock)
@@ -312,17 +318,40 @@ class Worker:
         if seg.run_id is None:
             return  # applied once the run is planned
         for key, request in self.team.inbox(seg.meta.id):
-            outcome = self._apply(seg, request)
-            log.info(
-                "run %s: steering %s by %s: %s", seg.meta.id, request.action, request.actor, outcome
-            )
-            self.team.store.put(
-                f"runs/{seg.meta.id}/steering/{request.id}.json",
-                request.model_copy(update={"payload": {**request.payload, "outcome": outcome}})
-                .model_dump_json()
-                .encode(),
-            )
+            record = f"runs/{seg.meta.id}/steering/{request.id}.json"
+            # Adding a hypothesis or a review is not idempotent, so a request is applied at most
+            # once: it is claimed (its record written as pending) before it is applied, and a
+            # retry after a store error finds the claim. A claim left by an earlier segment that
+            # stopped before recording the outcome is reported as interrupted, not re-applied;
+            # the scientist can send it again.
+            existing = self.team.store.get(record)
+            outcome = seg.applied.get(request.id)
+            if existing is None and outcome is None:
+                self._write_outcome(record, request, PENDING)
+                outcome = self._apply(seg, request)
+                seg.applied[request.id] = outcome
+                log.info(
+                    "run %s: steering %s by %s: %s",
+                    seg.meta.id,
+                    request.action,
+                    request.actor,
+                    outcome,
+                )
+            if outcome is None and existing is not None:
+                stored = SteeringRequest.model_validate_json(existing.data)
+                if stored.payload.get("outcome") == PENDING:
+                    outcome = INTERRUPTED
+            if outcome is not None:
+                self._write_outcome(record, request, outcome)
             self.team.store.delete(key)
+
+    def _write_outcome(self, record: str, request: SteeringRequest, outcome: str) -> None:
+        self.team.store.put(
+            record,
+            request.model_copy(update={"payload": {**request.payload, "outcome": outcome}})
+            .model_dump_json()
+            .encode(),
+        )
 
     def _apply(self, seg: _Segment, request: SteeringRequest) -> str:
         run_id = _planned(seg)
