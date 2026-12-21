@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from co_scientist.literature.credibility import source_facts
 from co_scientist.memory.store import ContextMemory
 from co_scientist.models.goal import ResearchGoal
 from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
@@ -193,7 +194,8 @@ def _citation(data: RunExport, ref: str) -> str:
         shown = UNAVAILABLE_SOURCE if SOURCE_ID.fullmatch(ref) else ref
         return f"{shown} (unverified: not retrieved during the run)"
     title = source.title or source.url or source.id
-    return f"[{title}]({markdown_url(source.url)})" if source.url else title
+    shown = f"[{title}]({markdown_url(source.url)})" if source.url else title
+    return f"{shown} ({source_facts(source)})"
 
 
 def _readable(data: RunExport, text: str) -> str:
@@ -280,7 +282,9 @@ def to_markdown(data: RunExport) -> str:
         if reviews:
             lines += ["Reviews:", ""]
             lines += [
-                f"- {r.kind.value} ({r.verdict.value}): "
+                f"- {r.kind.value} ({r.verdict.value}"
+                + (f", evidence: {r.evidence_strength.value}" if r.evidence_strength else "")
+                + "): "
                 + _readable(data, truncate(r.critique.strip(), 400))
                 for r in reviews
             ]

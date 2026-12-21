@@ -126,3 +126,57 @@ def test_invalid_records_rejected() -> None:
             scores={"novelty": 9},
             verdict=ReviewVerdict.PASS,
         )
+
+
+def test_source_and_review_credibility_fields_round_trip(memory: SQLiteMemory) -> None:
+    """specs/007 FR-005, FR-009, FR-010, FR-015: new fields persist."""
+    from co_scientist.models.review import EvidenceStrength
+    from co_scientist.models.telemetry import DoiCheck, SourceKind
+
+    source = SourceRecord(
+        run_id="run_1",
+        url="https://doi.org/10.1/x",
+        title="t",
+        kind=SourceKind.PREPRINT,
+        retracted=True,
+        doi="10.1/x",
+        doi_check=DoiCheck.VERIFIED,
+    )
+    review = Review(
+        run_id="run_1",
+        hypothesis_id="hyp_1",
+        reviewer=Reviewer.REFLECTION,
+        kind=ReviewKind.FULL,
+        verdict=ReviewVerdict.PASS,
+        evidence_strength=EvidenceStrength.WEAK,
+    )
+    memory.put(source)
+    memory.put(review)
+    assert memory.get(SourceRecord, source.id) == source
+    assert memory.get(Review, review.id).evidence_strength == EvidenceStrength.WEAK
+
+
+def test_records_from_before_credibility_fields_still_load(memory: SQLiteMemory) -> None:
+    """specs/007 FR-017: stored JSON without the new fields reads with defaults."""
+    from co_scientist.models.telemetry import DoiCheck, SourceKind
+
+    old_source = SourceRecord(run_id="run_1", url="https://example.org", title="t")
+    old_review = Review(
+        run_id="run_1",
+        hypothesis_id="hyp_1",
+        reviewer=Reviewer.REFLECTION,
+        kind=ReviewKind.FULL,
+        verdict=ReviewVerdict.PASS,
+    )
+    source_json = old_source.model_dump(
+        mode="json", exclude={"kind", "retracted", "doi", "doi_check"}
+    )
+    review_json = old_review.model_dump(mode="json", exclude={"evidence_strength"})
+    loaded = SourceRecord.model_validate(source_json)
+    assert (loaded.kind, loaded.retracted, loaded.doi, loaded.doi_check) == (
+        SourceKind.UNKNOWN,
+        False,
+        None,
+        DoiCheck.NOT_CHECKED,
+    )
+    assert Review.model_validate(review_json).evidence_strength is None

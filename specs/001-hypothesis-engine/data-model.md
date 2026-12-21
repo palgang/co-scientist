@@ -35,7 +35,7 @@ ULIDs (sortable by creation time). Every record has `created_at`; mutable record
 | agent_models | dict[AgentName, AgentModelAssignment] | Per-agent override; see below |
 | embedding_model | str \| None | Embedding profile for Proximity |
 | similarity | enum: auto, embeddings, model_judged, tf_idf | How Proximity measures closeness; `auto` = embeddings when one is configured, else TF-IDF |
-| literature_source | enum: builtin, scholarly_api, local_corpus, none | Plus source settings |
+| literature_source | enum: builtin, scholarly_api, local_corpus, none | Plus source settings; default `scholarly_api` and source types, DOI checks and evidence strength per [specs/007](../007-credible-literature-sources/data-model.md) |
 
 ## ModelProfile
 
@@ -192,7 +192,7 @@ model-judged, so similarity costs model calls only when a configuration asks for
 
 ## SourceRecord
 
-`id`, `run_id`, `url`, `title`, `retrieved_at`, `excerpt`. Created only from tool results.
+`id`, `run_id`, `url`, `title`, `retrieved_at`, `excerpt`. Created only from tool results. Since specs/007 also `kind`, `retracted`, `doi`, `doi_check` (see [specs/007 data-model.md](../007-credible-literature-sources/data-model.md)).
 
 ## AgentTask
 

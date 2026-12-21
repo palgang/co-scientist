@@ -8,12 +8,13 @@ from urllib.parse import urlparse
 import pytest
 
 from co_scientist.config import parse_config
+from co_scientist.literature import build_verifier
 from co_scientist.memory.sqlite_store import SQLiteMemory
 from co_scientist.models.base import AgentName
 from co_scientist.models.goal import ResearchGoal
 from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
 from co_scientist.models.run import Budget, RunStatus
-from co_scientist.models.telemetry import ModelCallRecord, SourceRecord
+from co_scientist.models.telemetry import ModelCallRecord, SourceKind, SourceRecord
 from co_scientist.providers.registry import ProviderRegistry
 from co_scientist.supervisor.supervisor import Supervisor
 from tests.fixtures.scripted import ScriptedScientist
@@ -122,6 +123,9 @@ async def test_fully_on_premises_run_stays_local(memory: SQLiteMemory, tmp_path:
     sources = memory.list(SourceRecord, run_id=run.id)
     assert sources and all(s.url.startswith("file://") for s in sources)
     assert all(set(h.citations) <= {s.id for s in sources} for h in ranked)
+    # specs/007 SC-006: local documents, and no DOI checker that could reach Crossref.
+    assert all(s.kind == SourceKind.LOCAL for s in sources)
+    assert build_verifier(run.config.literature_source) is None
 
 
 async def test_model_without_tool_calling_uses_retrieve_then_generate(

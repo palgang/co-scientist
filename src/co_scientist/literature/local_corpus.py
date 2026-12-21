@@ -8,6 +8,7 @@ from pathlib import Path
 
 from rank_bm25 import BM25Okapi
 
+from co_scientist.models.telemetry import SourceKind
 from co_scientist.providers.base import SourceRef
 
 CHUNK_CHARS = 1_500
@@ -74,7 +75,10 @@ class LocalCorpusSource:
         ranked = sorted(candidates, key=lambda i: -scores[i])
         return [
             SourceRef(
-                url=self._chunks[i].url, title=self._chunks[i].title, excerpt=self._chunks[i].text
+                url=self._chunks[i].url,
+                title=self._chunks[i].title,
+                excerpt=self._chunks[i].text,
+                kind=SourceKind.LOCAL,
             )
             for i in ranked[:limit]
         ]

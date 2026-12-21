@@ -33,6 +33,15 @@ class ReviewVerdict(StrEnum):
     UNSAFE = "unsafe"
 
 
+class EvidenceStrength(StrEnum):
+    """How strong the literature evidence is, judged by a grounded review (specs/007 FR-015)."""
+
+    STRONG = "strong"
+    MODERATE = "moderate"
+    WEAK = "weak"
+    NONE = "none"
+
+
 class Review(Record):
     KIND: ClassVar[str] = "review"
     ID_PREFIX: ClassVar[str] = "rev"
@@ -48,6 +57,8 @@ class Review(Record):
     model: str | None = None
     # The run iteration the review was recorded in; None on records from older runs.
     iteration: int | None = Field(default=None, ge=0)
+    # Full and deep reviews only; None for other kinds and older records (specs/007).
+    evidence_strength: EvidenceStrength | None = None
 
     @field_validator("scores")
     @classmethod

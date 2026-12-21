@@ -40,7 +40,9 @@ async def run_tool_loop(
     """Call the model, run requested client tools, and repeat until it stops asking.
 
     Returns the final response and the full message list (input plus every turn added).
-    On the last allowed round tools are withheld so the model must answer.
+    On the last allowed round tools are withheld so the model must answer. `tools` is read on
+    every round, so an executor may add tools for the rounds after it (the literature fallback
+    to built-in web search does, specs/007).
 
     `on_error` is called with the failing call's own duration before the error propagates, so an
     audit of a failed call is not charged for the tool execution that preceded it.

@@ -29,10 +29,55 @@ fallback.
 | Missing capability | Fallback |
 |---|---|
 | Native JSON schema output | The schema goes in the prompt; output is validated, with one repair attempt |
-| Built-in web search | The configured `LiteratureSource` is offered as a client-side tool |
+| Built-in web search | The configured `LiteratureSource` is offered as a client-side tool; with `source = "scholarly_api"` this is the normal case (see [Literature sources](#literature-sources)) |
 | Tool calling | Retrieve-then-generate: sources are fetched first and put in the prompt |
 | 32k+ context (ranking) | Debate matches become single-turn comparisons, recorded as such |
 | Embeddings | TF-IDF, unless `agents.similarity` asks for model-judged scoring |
+
+## Literature sources
+
+Generation, Reflection (full and deep reviews) and Evolution ground their work in literature.
+`[literature]` chooses where they search:
+
+```toml
+[literature]
+source = "scholarly_api"          # default; builtin | scholarly_api | local_corpus | none
+# fallback = "builtin"            # default for scholarly_api: see below
+# verify_dois = true              # default: on unless only a local corpus (or nothing) is used
+# contact_email = "lab@example.org"           # sent to Crossref as `mailto`; empty by default
+# openalex_api_key_env = "OPENALEX_API_KEY"   # environment variable with an optional OpenAlex key
+max_results = 5
+```
+
+| `source` | Searches | Fallback when `fallback` is not set |
+|---|---|---|
+| `scholarly_api` (default) | Europe PMC, OpenAlex and arXiv, results shared between them and de-duplicated by DOI | `builtin`: once a scholarly search in a step fails or finds nothing, the agent may use its model's built-in web search for the rest of that step |
+| `builtin` | The model provider's built-in web search (the default before specs/007) | `scholarly_api`, for a model without built-in web search |
+| `local_corpus` | Your own papers in `corpus_dir`, offline | none |
+| `none` | Nothing | none |
+
+A model without built-in web search keeps scholarly sources only; `models check` notes that the web
+fallback is unavailable for it, and the run still starts. The event log records each step that
+fell back to web search.
+
+Each source carries a type: **peer-reviewed** (Europe PMC records, OpenAlex journal and conference
+works, recognised publisher sites), **preprint** (arXiv, Europe PMC and OpenAlex preprints,
+preprint servers, preprint DOI prefixes), **web page**, **local document** or **type unknown**
+(sources from runs before this was added). Work that Europe PMC or OpenAlex reports as retracted is
+marked RETRACTED. Sources are shown to the models with their type, and full and deep reviews rate
+the evidence as strong, moderate, weak or none.
+
+When a hypothesis or a review cites a source with a DOI, Co-Scientist asks Crossref once per DOI
+per run whether the DOI exists and its title matches: DOI verified, DOI title mismatch or DOI not
+found. A failed check leaves the source unchecked and never fails the task. For a web page or a
+source of unknown type, Crossref's record type also sets whether it is peer-reviewed or a preprint.
+
+Network access: the default sends search queries to `www.ebi.ac.uk` (Europe PMC),
+`api.openalex.org` and `export.arxiv.org`, and cited DOIs to `api.crossref.org`. A local corpus
+with no fallback sends nothing outside your network. OpenAlex allows a small amount of use without
+a key; for heavier use set a free key in the environment variable named by `openalex_api_key_env`.
+The key is read from the environment only and never stored in run records. Crossref asks
+regular users to identify themselves with `contact_email`; nothing is sent when it is empty.
 
 ## Similarity for the Proximity agent
 
@@ -131,6 +176,11 @@ reason = "Not served in the EU; approved for non-sensitive runs"
 No command-line option or run setting relaxes the policy. A run that used an allow-listed non-EU
 route says so in `status`, in its export and in the provenance of the hypotheses it produced. The
 full rules are in [the gateway configuration contract](../specs/002-vertex-model-gateway/contracts/config.md).
+
+The region policy covers model calls only. Literature searches go to the services in
+[Literature sources](#literature-sources): with the default `scholarly_api`, search queries (derived
+from the goal and hypotheses) reach Europe PMC in the EU and OpenAlex, arXiv and Crossref outside
+it. Use `source = "local_corpus"` with no fallback to keep them inside your network.
 
 ### Vertex AI in a team deployment
 

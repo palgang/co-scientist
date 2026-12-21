@@ -8,7 +8,13 @@ from pydantic import BaseModel, Field
 
 from co_scientist.agents.base import AgentContext, AgentResult, load_prompt
 from co_scientist.models.hypothesis import Hypothesis
-from co_scientist.models.review import Review, Reviewer, ReviewKind, ReviewVerdict
+from co_scientist.models.review import (
+    EvidenceStrength,
+    Review,
+    Reviewer,
+    ReviewKind,
+    ReviewVerdict,
+)
 from co_scientist.models.telemetry import AgentTask
 
 PROMPTS = {
@@ -36,6 +42,12 @@ class ReviewOutput(BaseModel):
     citations: list[str] = Field(default_factory=list)
 
 
+class GroundedReviewOutput(ReviewOutput):
+    """Full and deep reviews also judge how strong the literature evidence is (specs/007)."""
+
+    evidence_strength: Literal["strong", "moderate", "weak", "none"]
+
+
 class ReflectionAgent:
     async def run(self, task: AgentTask, ctx: AgentContext) -> AgentResult:
         kind = ReviewKind(task.payload.get("kind", ReviewKind.INITIAL.value))
@@ -57,12 +69,12 @@ class ReflectionAgent:
             hypothesis=hypothesis.render(),
             sources=sources_block,
         )
-        result = await ctx.llm.structured(
-            system, "Write the review now.", ReviewOutput, tools, executors
-        )
+        schema = GroundedReviewOutput if kind in GROUNDED_KINDS else ReviewOutput
+        result = await ctx.llm.structured(system, "Write the review now.", schema, tools, executors)
         ctx.collector.add_all(result.sources)
         out = result.value
         resolved, _dropped = ctx.collector.resolve(out.citations)
+        await ctx.verify_citations(resolved)
         critique = out.critique
         if out.unsupported_claims:
             critique += "\n\nUnsupported claims:\n" + "\n".join(
@@ -81,6 +93,11 @@ class ReflectionAgent:
             critique=critique,
             source_ids=resolved,
             model=result.model,
+            evidence_strength=(
+                EvidenceStrength(out.evidence_strength)
+                if isinstance(out, GroundedReviewOutput)
+                else None
+            ),
         )
         return AgentResult(
             reviews=[review], sources=list(ctx.collector.records.values()), notes=list(ctx.notes)

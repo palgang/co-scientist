@@ -128,6 +128,15 @@ function substitute(text, sources, known) {
   return out;
 }
 
+// What kind of source it is and how its DOI checked out (specs/007 contracts/display.md).
+const KIND_LABELS = { peer_reviewed: 'peer-reviewed', preprint: 'preprint', web: 'web page', local: 'local document', unknown: 'type unknown' };
+const DOI_CHECK_LABELS = { verified: 'DOI verified', mismatch: 'DOI title mismatch', not_found: 'DOI not found' };
+export function sourceFacts(src) {
+  const kind = KIND_LABELS[src.kind] || KIND_LABELS.unknown;
+  const check = DOI_CHECK_LABELS[src.doi_check];
+  return check ? `${kind}; ${check}` : kind;
+}
+
 // Text with each source id shown as the source's title, linked when its URL is http or https.
 export function sourceText(text, sources) {
   return substitute(text, sources, (s) => (safeUrl(s.url)
@@ -357,10 +366,13 @@ export function hypothesisView({ me, meta, detail, tournament, rows = [], source
     x.provenance.parent_ids.length ? h('ul', null, x.provenance.parent_ids.map((pid) => h('li', null, h('a', { href: hypHref(meta.id, pid) }, name(pid))))) : h('p', null, 'No parent hypotheses.'),
     h('h3', null, 'Research direction'), h('p', null, cluster ? `${directionName(cluster, at)} (${cluster.member_ids.length} hypotheses)` : 'Not clustered yet.'),
     h('h2', null, 'Sources'),
-    sources.length ? h('ul', null, sources.map((src) => h('li', null, safeUrl(src.url) ? h('a', { href: safeUrl(src.url), rel: 'noopener noreferrer', target: '_blank' }, src.title || src.url) : `${src.title} (${src.url})`))) : h('p', null, 'No sources cited.'),
+    sources.length ? h('ul', null, sources.map((src) => h('li', null,
+      safeUrl(src.url) ? h('a', { href: safeUrl(src.url), rel: 'noopener noreferrer', target: '_blank' }, src.title || src.url) : `${src.title} (${src.url})`,
+      ' ', h('small', null, `(${sourceFacts(src)})`),
+      src.retracted ? [' ', h('span', { class: 'retracted' }, 'RETRACTED')] : null))) : h('p', null, 'No sources cited.'),
     h('h2', null, `Reviews (${detail.reviews.length})`),
     detail.reviews.map((rv) => h('article', { class: 'review' },
-      h('h3', null, `${rv.kind} review by ${rv.reviewer}: ${rv.verdict}`),
+      h('h3', null, `${rv.kind} review by ${rv.reviewer}: ${rv.verdict}` + (rv.evidence_strength ? ` · evidence: ${rv.evidence_strength}` : '')),
       h('p', null, Object.entries(rv.scores || {}).map(([k, v]) => `${k} ${v}`).join(', ')),
       h('p', { class: 'critique' }, sourceText(rv.critique, refs)))),
     h('h2', null, `Matches (${detail.matches.length})`),

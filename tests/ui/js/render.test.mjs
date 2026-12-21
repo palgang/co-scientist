@@ -303,3 +303,28 @@ test('source ids in the overview and feedback read as their titles (specs/006 FR
   const links = r.findAll(s, (n) => n.tag === 'a').map((a) => [a.attrs.href, r.textOf(a)]);
   assert.equal(links.filter(([href, t]) => href === 'https://doi.org/10.1/x' && t === 'Root paper').length, 3);
 });
+
+// specs/007 FR-016, contracts/display.md: source type, retraction, DOI check and evidence strength.
+test('sources show their type, retraction and DOI check; reviews their evidence strength', () => {
+  const labelled = {
+    ...detail,
+    sources: [
+      { id: 'src_a', url: 'https://doi.org/10.1234/a', title: 'Checked', kind: 'peer_reviewed', retracted: false, doi_check: 'verified' },
+      { id: 'src_b', url: 'https://arxiv.org/abs/1', title: 'Withdrawn', kind: 'preprint', retracted: true, doi_check: 'not_checked' },
+      { id: 'src_c', url: 'https://old.example.org', title: 'Old' },
+    ],
+    reviews: [
+      { ...detail.reviews[0], id: 'rev_f', kind: 'full', evidence_strength: 'moderate' },
+      { ...detail.reviews[0], id: 'rev_i', kind: 'initial', evidence_strength: null },
+    ],
+  };
+  const node = r.hypothesisView({ me: ANN, meta: meta(), detail: labelled, tournament });
+  const items = all(node, (n) => n.tag === 'li').map((n) => text(n).replace(/\s+/g, ' '));
+  assert.ok(items.includes('Checked (peer-reviewed; DOI verified)'), items.join(' | '));
+  assert.ok(items.includes('Withdrawn (preprint) RETRACTED'), items.join(' | '));
+  assert.ok(items.includes('Old (type unknown)'), items.join(' | '));
+  assert.equal(all(node, (n) => n.tag === 'span' && n.attrs.class === 'retracted').length, 1);
+  const headings = all(node, (n) => n.tag === 'h3').map(text);
+  assert.ok(headings.includes('full review by agent: pass · evidence: moderate'), headings.join(' | '));
+  assert.ok(headings.includes('initial review by agent: pass'), headings.join(' | '));
+});

@@ -25,7 +25,7 @@ attempt. Each hypothesis-producing output MUST fill `Provenance`.
 | Agent | Needs | Fallback when the model lacks it |
 |---|---|---|
 | all | structured output | prompted JSON + validation + one repair attempt |
-| Generation, Reflection (full/deep) | literature tool use | client-side tool loop over `LiteratureSource`; with no tool calling, retrieve-then-generate |
+| Generation, Reflection (full/deep) | literature tool use | client-side tool loop over `LiteratureSource`; with no tool calling, retrieve-then-generate. Since specs/007 the default source is `scholarly_api`, with built-in web search added at run time when a scholarly search finds nothing |
 | Ranking (debate) | multi-turn context ≥ 32k tokens | single-turn comparison, recorded as such |
 | Proximity | embeddings (optional) | TF-IDF; `agents.similarity = "model_judged"` scores pairs with the agent's own model instead, falling back to TF-IDF for a large pool or a failed answer |
 

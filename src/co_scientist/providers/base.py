@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, Field
 
 from co_scientist.models.model_config import Capabilities, ModelProfile, ModelSettings
+from co_scientist.models.telemetry import DoiCheck, SourceKind
 
 
 class StopKind(StrEnum):
@@ -58,6 +59,10 @@ class SourceRef(BaseModel):
     url: str
     title: str = ""
     excerpt: str = ""
+    # specs/007: None means "classify from the URL" (literature/credibility.py).
+    kind: SourceKind | None = None
+    retracted: bool = False
+    doi: str | None = None
 
 
 class Usage(BaseModel):
@@ -175,3 +180,17 @@ class LiteratureSource(Protocol):
     async def search(self, query: str, limit: int) -> list[SourceRef]: ...
 
     async def fetch(self, ref: str) -> SourceRef: ...
+
+
+class DoiResult(BaseModel):
+    """A DOI check: its outcome, the registered work type when known, and why it failed."""
+
+    check: DoiCheck
+    kind: SourceKind | None = None
+    error: str | None = None
+
+
+class CitationVerifier(Protocol):
+    """Checks a cited source's DOI against a registry (specs/007 FR-010)."""
+
+    async def check(self, doi: str, title: str) -> DoiResult: ...

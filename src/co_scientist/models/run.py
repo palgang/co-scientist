@@ -80,21 +80,52 @@ class LiteratureSourceKind(StrEnum):
     NONE = "none"
 
 
+# The fallback used when `[literature] fallback` is not set (specs/007 research.md R2).
+DEFAULT_FALLBACK = {
+    LiteratureSourceKind.SCHOLARLY_API: LiteratureSourceKind.BUILTIN,
+    LiteratureSourceKind.BUILTIN: LiteratureSourceKind.SCHOLARLY_API,
+    LiteratureSourceKind.LOCAL_CORPUS: LiteratureSourceKind.NONE,
+    LiteratureSourceKind.NONE: LiteratureSourceKind.NONE,
+}
+NETWORK_SOURCES = {LiteratureSourceKind.SCHOLARLY_API, LiteratureSourceKind.BUILTIN}
+
+
 class LiteratureSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    source: LiteratureSourceKind = LiteratureSourceKind.BUILTIN
-    fallback: LiteratureSourceKind = LiteratureSourceKind.SCHOLARLY_API
+    source: LiteratureSourceKind = LiteratureSourceKind.SCHOLARLY_API
+    fallback: LiteratureSourceKind | None = None
     corpus_dir: Path | None = None
     max_results: int = Field(default=5, ge=1, le=50)
+    # None: check cited DOIs whenever literature reaches the network (specs/007 FR-012).
+    verify_dois: bool | None = None
+    # Sent to Crossref as `mailto` when set; never a built-in address (FR-013).
+    contact_email: str = ""
+    # The name of an environment variable holding an optional OpenAlex API key, never the key.
+    openalex_api_key_env: str = "OPENALEX_API_KEY"
+
+    @property
+    def effective_fallback(self) -> LiteratureSourceKind:
+        return self.fallback if self.fallback is not None else DEFAULT_FALLBACK[self.source]
+
+    @property
+    def checks_dois(self) -> bool:
+        if self.verify_dois is not None:
+            return self.verify_dois
+        return bool({self.source, self.effective_fallback} & NETWORK_SOURCES)
 
     @model_validator(mode="after")
     def _corpus_needs_dir(self) -> LiteratureSettings:
         uses_corpus = LiteratureSourceKind.LOCAL_CORPUS in (self.source, self.fallback)
         if uses_corpus and self.corpus_dir is None:
             raise ValueError("literature.corpus_dir is required for local_corpus")
-        if self.fallback == LiteratureSourceKind.BUILTIN:
-            raise ValueError("literature.fallback cannot be 'builtin'")
+        if (
+            self.source == LiteratureSourceKind.BUILTIN
+            and self.effective_fallback == LiteratureSourceKind.BUILTIN
+        ):
+            raise ValueError("literature.fallback cannot be 'builtin' when the source is 'builtin'")
+        if self.contact_email and "@" not in self.contact_email:
+            raise ValueError("literature.contact_email must be an email address")
         return self
 
 
