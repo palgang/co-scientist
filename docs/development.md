@@ -500,8 +500,10 @@ that link them. [`scripts/project_status.py`](../scripts/project_status.py) hold
 - **Linking.** A pull request links an issue in its description with a closing keyword
   (`Closes #44`, `Fixes #44`, `Resolves #44`) or a reference keyword (`Part of #44`,
   `Refs #44`, `Related to #44`, `See also #44`), as the pull request template's **Related
-  issue** line does. A bare `#44` does not link. Editing the description of an open pull request
-  re-applies the rules. An issue that is not on the board yet is added.
+  issue** line does. A bare `#44` does not link. When the description of an open pull request is
+  edited, only the issues it newly links move; rewording a link (say `Closes` to `Part of`)
+  moves nothing, so an edit does not undo a manual move. An issue that is not on the board yet
+  is added.
 - **Manual columns.** Ready (the spec is accepted) and Done (the issue is accepted) are never
   set by the workflow, and an issue in Done is never moved. A merged spec pull request, a pull
   request closed without merging, and closing an issue change nothing.

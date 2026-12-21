@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import urllib.error
+from email.message import Message
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -517,3 +519,96 @@ def test_graphql_sends_the_token_and_returns_data() -> None:
         "query": "query { viewer { login } }",
         "variables": {"a": 1},
     }
+
+
+# --- Review follow-ups: transport failures, partial failures, description edits ---------------
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (
+            urllib.error.HTTPError(ps.GRAPHQL_URL, 401, "Unauthorized", Message(), None),
+            "HTTP 401",
+        ),
+        (urllib.error.URLError("timed out"), "timed out"),
+        (TimeoutError("read timed out"), "read timed out"),
+    ],
+)
+def test_transport_failures_become_api_errors(error: Exception, message: str) -> None:
+    def transport(request: Any) -> bytes:
+        raise error
+
+    with pytest.raises(ps.ApiError, match=message):
+        ps.GraphQL("t", transport=transport)("query { viewer { login } }", {})
+
+
+def test_a_reply_that_is_not_json_is_an_api_error() -> None:
+    api = ps.GraphQL("t", transport=lambda request: b"<html>bad gateway</html>")
+    with pytest.raises(ps.ApiError, match="not JSON"):
+        api("query { viewer { login } }", {})
+
+
+def test_a_failed_move_does_not_stop_the_others_or_lose_their_log() -> None:
+    board = FakeApi(items={44: None, 45: None})
+
+    def api(query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        if "projectItems" in query and variables["number"] == 44:
+            raise ps.ApiError("Something went wrong")
+        return board(query, variables)
+
+    moves = [ps.Move(44, ps.IN_REVIEW), ps.Move(45, ps.IN_REVIEW)]
+    with pytest.raises(ps.MovesFailed) as failure:
+        ps.apply_moves(api, _config(), REPO, moves)
+    assert failure.value.log == [
+        "#44: not updated: Something went wrong",
+        "#45: (no status) -> In review",
+    ]
+    assert failure.value.failed == [44]
+
+
+def test_main_prints_the_log_of_a_partial_failure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    board = FakeApi(items={44: None, 50: None})
+
+    def api(query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        if "projectItems" in query and variables["number"] == 44:
+            raise ps.ApiError("Something went wrong")
+        return board(query, variables)
+
+    payload = {"action": "closed", **_pr(merged=True)}
+    env = _env(tmp_path, "pull_request_target", payload, PROJECT_TOKEN="t", PROJECT_NUMBER="3")
+    assert ps.main(env, api_factory=lambda token: api) == 1
+    out = capsys.readouterr().out
+    assert "#50: (no status) -> In progress" in out
+    assert "::error::Project board not updated for #44" in out
+
+
+def _edit(old_body: str | None, new_body: str, *, draft: bool = False) -> dict[str, Any]:
+    payload = _pr(draft=draft, body=new_body)
+    payload["changes"] = {"body": {"from": old_body}}
+    return payload
+
+
+def test_edit_moves_only_newly_linked_issues() -> None:
+    payload = _edit("Closes #44", "Closes #44\nPart of #50")
+    assert _plan("pull_request_target", "edited", payload) == {50: (ps.IN_REVIEW, False)}
+
+
+def test_edit_that_only_rewords_a_link_moves_nothing() -> None:
+    payload = _edit("Closes #44", "Part of #44")
+    assert _plan("pull_request_target", "edited", payload) == {}
+
+
+def test_edit_from_an_empty_description_moves_every_linked_issue() -> None:
+    payload = _edit(None, "Closes #44", draft=True)
+    assert _plan("pull_request_target", "edited", payload) == {44: (ps.IN_PROGRESS, False)}
+
+
+def test_a_rejected_token_is_reported_as_such_when_finding_the_board() -> None:
+    def api(query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        raise ps.TransportError("HTTP 401 Unauthorized from the GraphQL API")
+
+    with pytest.raises(ps.TransportError, match="HTTP 401"):
+        ps.apply_moves(api, _config(), REPO, [ps.Move(44, ps.IN_REVIEW)])

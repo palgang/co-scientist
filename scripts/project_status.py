@@ -23,9 +23,9 @@ merged spec pull request and a closed issue change nothing.
 A spec pull request changes only files under specs/. A pull request links an issue in its
 description, with a closing keyword ("Closes #44", "Fixes #44", "Resolves #44", ...) or a
 reference keyword ("Part of #44", "Refs #44", "Related to #44", "See also #44"). A bare "#44"
-does not link. Edits to the description are picked up while the pull request is open. An issue
-that is not on the board is added first. Status names are matched ignoring case and any emoji
-in front of them.
+does not link. An edit to an open pull request's description moves only the issues it newly
+links. An issue that is not on the board is added first. Status names are matched ignoring
+case and any emoji in front of them.
 
 Configuration comes from the environment; see docs/development.md, "Project board status":
 
@@ -51,6 +51,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -82,7 +83,20 @@ class ConfigError(Exception):
 
 
 class ApiError(Exception):
-    """The GitHub API returned an error."""
+    """The GitHub API returned an error, or could not be reached."""
+
+
+class TransportError(ApiError):
+    """The GraphQL API could not be reached, refused the request, or sent no JSON."""
+
+
+class MovesFailed(ApiError):
+    """Some moves failed; the others were applied. `log` covers all of them."""
+
+    def __init__(self, log: list[str], failed: list[int]) -> None:
+        super().__init__(f"{len(failed)} of the issues were not updated")
+        self.log = log
+        self.failed = failed
 
 
 def normalize(name: str) -> str:
@@ -178,10 +192,16 @@ def plan_moves(
             ]
         if action not in _PR_ACTIONS:
             return []
-        if action == "edited" and (
-            "body" not in (payload.get("changes") or {}) or pr.get("state") == "closed"
-        ):
-            return []
+        if action == "edited":
+            # Only issues the edit newly links move, so rewording the description, or changing
+            # "Closes" to "Part of", does not undo a manual move or a status set since.
+            changes = payload.get("changes") or {}
+            if "body" not in changes or pr.get("state") == "closed":
+                return []
+            before = referenced_issues(changes["body"].get("from"), repo)
+            linked = [n for n in linked if n not in before[0] | before[1]]
+            if not linked:
+                return []
         if spec_only(pr["number"]):
             status = SPECIFYING
         else:
@@ -269,6 +289,8 @@ def _find_board(api: Api, config: Config) -> _Board:
     for kind in ("user", "organization"):
         try:
             owner = api(_PROJECT_QUERY % kind, variables).get(kind)
+        except TransportError:
+            raise
         except ApiError:  # the login is the other kind of account
             continue
         if owner and owner.get("projectV2"):
@@ -305,35 +327,50 @@ def apply_moves(api: Api, config: Config, repo: str, moves: Iterable[Move]) -> l
     board = _find_board(api, config)
     owner, name = repo.split("/", 1)
     log: list[str] = []
+    failed: list[int] = []
     for move in moves:
-        variables = {"owner": owner, "name": name, "number": move.issue, "field": config.field}
-        issue = api(_ISSUE_QUERY, variables)["repository"]["issue"]
-        if issue is None:
-            log.append(f"#{move.issue}: not an issue in this repository, skipped")
-            continue
-        item = next(
-            (n for n in issue["projectItems"]["nodes"] if n["project"]["id"] == board.project),
-            None,
-        )
-        if item is None:
-            added = api(_ADD_ITEM, {"project": board.project, "contentId": issue["id"]})
-            item = {"id": added["addProjectV2ItemById"]["item"]["id"], "fieldValueByName": None}
-            log.append(f"#{move.issue}: added to the board")
-        current = (item.get("fieldValueByName") or {}).get("name")
-        target = config.names.name(move.status)
-        if not should_move(current, move.status, move.start_only, config.names):
-            log.append(f"#{move.issue}: stays {current or '(no status)'}")
-            continue
-        api(
-            _SET_STATUS,
-            {
-                "project": board.project,
-                "item": item["id"],
-                "field": board.field,
-                "option": board.options[move.status],
-            },
-        )
-        log.append(f"#{move.issue}: {current or '(no status)'} -> {target}")
+        try:
+            log.extend(_apply_move(api, config, board, owner, name, move))
+        except ApiError as error:
+            log.append(f"#{move.issue}: not updated: {error}")
+            failed.append(move.issue)
+    if failed:
+        raise MovesFailed(log, failed)
+    return log
+
+
+def _apply_move(
+    api: Api, config: Config, board: _Board, owner: str, name: str, move: Move
+) -> list[str]:
+    log: list[str] = []
+    variables = {"owner": owner, "name": name, "number": move.issue, "field": config.field}
+    issue = api(_ISSUE_QUERY, variables)["repository"]["issue"]
+    if issue is None:
+        log.append(f"#{move.issue}: not an issue in this repository, skipped")
+        return log
+    item = next(
+        (n for n in issue["projectItems"]["nodes"] if n["project"]["id"] == board.project),
+        None,
+    )
+    if item is None:
+        added = api(_ADD_ITEM, {"project": board.project, "contentId": issue["id"]})
+        item = {"id": added["addProjectV2ItemById"]["item"]["id"], "fieldValueByName": None}
+        log.append(f"#{move.issue}: added to the board")
+    current = (item.get("fieldValueByName") or {}).get("name")
+    target = config.names.name(move.status)
+    if not should_move(current, move.status, move.start_only, config.names):
+        log.append(f"#{move.issue}: stays {current or '(no status)'}")
+        return log
+    api(
+        _SET_STATUS,
+        {
+            "project": board.project,
+            "item": item["id"],
+            "field": board.field,
+            "option": board.options[move.status],
+        },
+    )
+    log.append(f"#{move.issue}: {current or '(no status)'} -> {target}")
     return log
 
 
@@ -378,7 +415,18 @@ class GraphQL:
             },
             method="POST",
         )
-        reply = json.loads(self._transport(request))
+        try:
+            raw = self._transport(request)
+        except urllib.error.HTTPError as error:  # before URLError, its base class
+            raise TransportError(
+                f"HTTP {error.code} {error.reason} from the GraphQL API"
+            ) from error
+        except (urllib.error.URLError, OSError) as error:
+            raise TransportError(f"GraphQL API not reachable: {error}") from error
+        try:
+            reply = json.loads(raw)
+        except ValueError as error:
+            raise TransportError("the GraphQL API's reply is not JSON") from error
         if reply.get("errors"):
             raise ApiError("; ".join(e.get("message", str(e)) for e in reply["errors"]))
         data: dict[str, Any] = reply.get("data") or {}
@@ -442,6 +490,13 @@ def main(env: Mapping[str, str] | None = None, api_factory: Callable[[str], Api]
             return 0
         config = config_from_env(env, repo)
         log = apply_moves(api, config, repo, moves)
+    except MovesFailed as failure:
+        print("\n".join(failure.log))
+        for line in failure.log:
+            issue, marker, reason = line.partition(": not updated: ")
+            if marker:
+                print(f"::error::Project board not updated for {issue}: {reason}")
+        return 1
     except (ConfigError, ApiError) as error:
         print(f"::error::Project board not updated: {error}")
         return 1
