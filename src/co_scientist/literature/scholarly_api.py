@@ -7,6 +7,8 @@ and its DOI where the service reports them.
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 from typing import Any
 
 import httpx
@@ -26,6 +28,24 @@ _OPENALEX_FIELDS = (
 )
 RETRACTED_PUB_TYPE = "retracted publication"
 MAX_EXCERPT = 4000
+
+
+_API_KEY = re.compile(r"(api_key=)[^&\s\"']+")
+
+
+class _RedactApiKey(logging.Filter):
+    """httpx logs each request URL at INFO; the OpenAlex key is a query parameter (FR-013)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        if "api_key=" in message:
+            record.msg, record.args = _API_KEY.sub(r"\1REDACTED", message), None
+        return True
+
+
+_HTTPX_LOGGER = logging.getLogger("httpx")
+if not any(isinstance(f, _RedactApiKey) for f in _HTTPX_LOGGER.filters):
+    _HTTPX_LOGGER.addFilter(_RedactApiKey())
 
 
 def _abstract(inverted: dict[str, list[int]] | None) -> str:
@@ -102,8 +122,13 @@ class ScholarlyApiSource:
         params: dict[str, Any] = {"search": query, "per-page": limit, "select": _OPENALEX_FIELDS}
         if self._openalex_api_key:
             params["api_key"] = self._openalex_api_key
-        response = await self._client.get(OPENALEX, params=params)
-        response.raise_for_status()
+        # Errors are re-raised without the request URL, which carries the API key.
+        try:
+            response = await self._client.get(OPENALEX, params=params)
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"OpenAlex request failed ({type(exc).__name__})", True) from None
+        if not response.is_success:
+            raise ProviderError(f"OpenAlex answered {response.status_code}", True)
         hits: list[SourceRef] = []
         for work in response.json().get("results", []):
             doi = normalize_doi(work.get("doi"))

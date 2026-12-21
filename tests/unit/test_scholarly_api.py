@@ -185,3 +185,38 @@ async def test_openalex_key_is_sent_only_when_set() -> None:
     assert "api_key" not in openalex(without).url.params
     assert openalex(with_key).url.params["api_key"] == "secret-key"
     assert openalex(with_key).url.params["search"] == "q"
+
+
+async def test_openalex_key_never_appears_in_errors() -> None:
+    """A refused or failed OpenAlex request must not leak the key (FR-013; PR #46 review)."""
+    import pytest
+
+    from co_scientist.providers.base import ProviderError
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        if str(request.url).startswith(OPENALEX):
+            return httpx.Response(429)
+        return httpx.Response(503)
+
+    def unreachable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(f"cannot reach {request.url}", request=request)
+
+    for handler in (refuse, unreachable):
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        source = ScholarlyApiSource(client=client, openalex_api_key="secret-key")
+        with pytest.raises(ProviderError) as caught:
+            await source.search("q", 5)
+        assert "secret-key" not in str(caught.value)
+        assert "OpenAlex" in str(caught.value)
+
+
+async def test_openalex_key_is_redacted_from_request_logs(caplog) -> None:  # type: ignore[no-untyped-def]
+    """httpx logs every request URL at INFO, which the hosted worker keeps (PR #46 review)."""
+    import logging
+
+    caplog.set_level(logging.INFO)
+    await Services().source("secret-key").search("q", 5)
+    logged = " ".join(r.getMessage() for r in caplog.records)
+    assert "api.openalex.org" in logged
+    assert "secret-key" not in logged
+    assert "api_key=REDACTED" in logged
