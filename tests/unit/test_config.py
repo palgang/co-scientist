@@ -11,6 +11,7 @@ from co_scientist.config import (
 )
 from co_scientist.models.base import AgentName
 from co_scientist.models.model_config import ProviderName, StructuredOutputMode
+from co_scientist.models.run import LiteratureSettings, LiteratureSourceKind
 
 MIXED = """
 [models.opus]
@@ -186,3 +187,55 @@ def test_no_secret_values_in_profiles(monkeypatch: pytest.MonkeyPatch) -> None:
         "t",
     )
     assert "super-secret" not in cfg.model_dump_json()
+
+
+LIT_MODELS = {"models": {"m": {"provider": "anthropic", "model": "x"}}, "agents": {"default": "m"}}
+
+
+def _literature(**values: object) -> LiteratureSettings:
+    return parse_config({**LIT_MODELS, "literature": values}, "t.toml").literature
+
+
+def test_literature_defaults_to_scholarly_apis_with_web_fallback() -> None:
+    """specs/007 FR-001, FR-012, FR-013."""
+    lit = _literature()
+    assert lit.source == LiteratureSourceKind.SCHOLARLY_API
+    assert lit.effective_fallback == LiteratureSourceKind.BUILTIN
+    assert lit.checks_dois
+    assert lit.contact_email == ""
+    assert lit.openalex_api_key_env == "OPENALEX_API_KEY"
+
+
+@pytest.mark.parametrize(
+    ("source", "fallback"),
+    [
+        ("builtin", LiteratureSourceKind.SCHOLARLY_API),
+        ("scholarly_api", LiteratureSourceKind.BUILTIN),
+        ("none", LiteratureSourceKind.NONE),
+    ],
+)
+def test_unset_fallback_follows_the_source(source: str, fallback: LiteratureSourceKind) -> None:
+    assert _literature(source=source).effective_fallback == fallback
+
+
+def test_local_corpus_has_no_fallback_or_doi_checks_unless_asked(tmp_path: Path) -> None:
+    lit = _literature(source="local_corpus", corpus_dir=str(tmp_path))
+    assert lit.effective_fallback == LiteratureSourceKind.NONE
+    assert not lit.checks_dois
+    asked = _literature(source="local_corpus", corpus_dir=str(tmp_path), fallback="builtin")
+    assert asked.effective_fallback == LiteratureSourceKind.BUILTIN
+    assert asked.checks_dois
+    assert _literature(source="none").checks_dois is False
+    assert _literature(verify_dois=False).checks_dois is False
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        ({"source": "builtin", "fallback": "builtin"}, "fallback cannot be 'builtin'"),
+        ({"contact_email": "nobody"}, "contact_email"),
+    ],
+)
+def test_literature_errors(values: dict, message: str) -> None:  # type: ignore[type-arg]
+    with pytest.raises(ConfigError, match=message):
+        parse_config({**LIT_MODELS, "literature": values}, "t.toml")

@@ -18,7 +18,7 @@ from co_scientist.agents.proximity import ProximityAgent
 from co_scientist.agents.ranking import RankingAgent
 from co_scientist.agents.reflection import ReflectionAgent
 from co_scientist.config import AppConfig
-from co_scientist.literature import SourceCollector, build_source
+from co_scientist.literature import SourceCollector, build_source, build_verifier
 from co_scientist.memory.store import ContextMemory, NotFoundError
 from co_scientist.models.base import AgentName, utcnow
 from co_scientist.models.control import ControlAction
@@ -34,6 +34,7 @@ from co_scientist.models.model_config import ModelKind, ModelSettings, Similarit
 from co_scientist.models.review import Review, ReviewKind, ReviewVerdict
 from co_scientist.models.run import (
     Budget,
+    LiteratureSettings,
     LiteratureSourceKind,
     Run,
     RunConfiguration,
@@ -48,7 +49,12 @@ from co_scientist.models.tournament import (
     TournamentMatch,
     current_clusters,
 )
-from co_scientist.providers.base import LiteratureSource, ProviderError, RefusalError
+from co_scientist.providers.base import (
+    CitationVerifier,
+    LiteratureSource,
+    ProviderError,
+    RefusalError,
+)
 from co_scientist.providers.registry import (
     AgentLLM,
     AgentPlan,
@@ -139,6 +145,9 @@ class _RunState:
     task_tokens: dict[str, int] = field(default_factory=dict)
     task_cost: dict[str, float] = field(default_factory=dict)
     sources: dict[LiteratureSourceKind, LiteratureSource | None] = field(default_factory=dict)
+    # One DOI checker per run, so each DOI is checked once (specs/007 FR-010).
+    verifier: CitationVerifier | None = None
+    verifier_built: bool = False
     generation_turn: int = 0
     evolution_turn: int = 0
     clustered: set[str] = field(default_factory=set)
@@ -155,11 +164,13 @@ class Supervisor:
         on_event: EventHook | None = None,
         literature_factory: Callable[..., LiteratureSource | None] = build_source,
         seed: int | None = None,
+        verifier_factory: Callable[[LiteratureSettings], CitationVerifier | None] = build_verifier,
     ) -> None:
         self.memory = memory
         self.registry = registry
         self.on_event = on_event or (lambda _msg: None)
         self.literature_factory = literature_factory
+        self.verifier_factory = verifier_factory
         self.rng = random.Random(seed)
         self.agents: dict[AgentName, Agent] = {
             AgentName.GENERATION: GenerationAgent(),
@@ -703,6 +714,12 @@ class Supervisor:
             state.sources[kind] = self.literature_factory(kind, state.run.config.literature_source)
         return state.sources[kind]
 
+    def _verifier(self, state: _RunState) -> CitationVerifier | None:
+        if not state.verifier_built:
+            state.verifier = self.verifier_factory(state.run.config.literature_source)
+            state.verifier_built = True
+        return state.verifier
+
     def _context(self, state: _RunState, task: AgentTask) -> AgentContext:
         plan = state.plans[task.agent]
         return AgentContext(
@@ -722,6 +739,7 @@ class Supervisor:
             ),
             feedback=state.feedback,
             max_literature_results=state.run.config.literature_source.max_results,
+            verifier=self._verifier(state),
         )
 
     async def _run_agent(self, state: _RunState, task: AgentTask) -> AgentResult:

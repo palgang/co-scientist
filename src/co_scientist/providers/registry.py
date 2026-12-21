@@ -86,6 +86,8 @@ class AgentPlan:
     similarity: SimilarityMethod | None = None
     problems: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    # Built-in web search may be added at run time when scholarly search finds nothing.
+    web_fallback: bool = False
 
 
 class CapabilityError(Exception):
@@ -161,7 +163,7 @@ def plan_agents(config: RunConfiguration) -> dict[AgentName, AgentPlan]:
         if agent in LITERATURE_AGENTS and lit.source != LiteratureSourceKind.NONE:
             source: LiteratureSourceKind = lit.source
             if source == LiteratureSourceKind.BUILTIN and not caps.builtin_web_search:
-                source = lit.fallback
+                source = lit.effective_fallback
                 if source == LiteratureSourceKind.NONE:
                     plan.problems.append(
                         f"{agent.value}: model {name!r} has no built-in web search and "
@@ -170,6 +172,17 @@ def plan_agents(config: RunConfiguration) -> dict[AgentName, AgentPlan]:
                 else:
                     plan.notes.append(f"no built-in search: using {source.value}")
             plan.literature_source = source
+            if (
+                source in (LiteratureSourceKind.SCHOLARLY_API, LiteratureSourceKind.LOCAL_CORPUS)
+                and lit.effective_fallback == LiteratureSourceKind.BUILTIN
+            ):
+                # Run-time fallback (specs/007 FR-002, FR-003): never a reason to refuse.
+                plan.web_fallback = caps.builtin_web_search
+                plan.notes.append(
+                    "web search fallback when scholarly search finds nothing"
+                    if caps.builtin_web_search
+                    else "web search fallback unavailable: model has no built-in web search"
+                )
             if source == LiteratureSourceKind.BUILTIN:
                 plan.literature = LiteratureMode.BUILTIN
             elif source == LiteratureSourceKind.NONE:
@@ -427,7 +440,8 @@ class AgentLLM:
             self.provider,
             full_system,
             messages,
-            list(tools),
+            # A list is passed as is: a tool executor may add tools for later rounds.
+            tools if isinstance(tools, list) else list(tools),
             executors or {},
             self.settings,
             output,

@@ -11,6 +11,25 @@ from pydantic import Field
 from co_scientist.models.base import AgentName, Record, utcnow
 
 
+class SourceKind(StrEnum):
+    """What kind of work a source is (specs/007 FR-005)."""
+
+    PEER_REVIEWED = "peer_reviewed"
+    PREPRINT = "preprint"
+    WEB = "web"
+    LOCAL = "local"
+    UNKNOWN = "unknown"
+
+
+class DoiCheck(StrEnum):
+    """Result of checking a cited source's DOI against Crossref (specs/007 FR-010)."""
+
+    VERIFIED = "verified"
+    MISMATCH = "mismatch"
+    NOT_FOUND = "not_found"
+    NOT_CHECKED = "not_checked"
+
+
 class SourceRecord(Record):
     KIND: ClassVar[str] = "source"
     ID_PREFIX: ClassVar[str] = "src"
@@ -20,6 +39,14 @@ class SourceRecord(Record):
     title: str = ""
     retrieved_at: datetime = Field(default_factory=utcnow)
     excerpt: str = ""
+    # specs/007: defaults keep records from earlier versions readable (FR-017).
+    kind: SourceKind = SourceKind.UNKNOWN
+    retracted: bool = False
+    doi: str | None = None
+    doi_check: DoiCheck = DoiCheck.NOT_CHECKED
+    # The search service that returned it ("Europe PMC", "OpenAlex", "arXiv", ...); empty for
+    # provider web search and records from earlier versions.
+    retrieved_from: str = ""
 
 
 class TaskStatus(StrEnum):

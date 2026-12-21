@@ -18,6 +18,7 @@ from rich.table import Table
 
 from co_scientist import export, steering, views
 from co_scientist.config import AppConfig, ConfigError, apply_overrides
+from co_scientist.literature.credibility import source_facts
 from co_scientist.memory.store import NotFoundError
 from co_scientist.models.base import AgentName
 from co_scientist.models.control import RunControl
@@ -25,11 +26,12 @@ from co_scientist.models.goal import Attachment, ResearchGoal, SafetyVerdict
 from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus, ScientistMark
 from co_scientist.models.model_config import ModelKind, ModelSettings
 from co_scientist.models.review import ReviewVerdict
-from co_scientist.models.run import Budget, Run, RunStatus
+from co_scientist.models.run import Budget, LiteratureSourceKind, Run, RunStatus
 from co_scientist.models.telemetry import AgentTask, ModelCallRecord, SourceRecord, TaskStatus
 from co_scientist.providers.base import Message, ProviderError
 from co_scientist.providers.region_policy import RegionPolicyError, classify, policy_problems
 from co_scientist.providers.registry import (
+    AgentPlan,
     CapabilityError,
     ProviderRegistry,
     plan_agents,
@@ -148,6 +150,8 @@ def _agent_table(config: AppConfig) -> list[dict[str, Any]]:
                 "settings": settings.model_dump(exclude_none=True),
                 "structured_output": plan.structured.value,
                 "literature": plan.literature.value,
+                "literature_source": plan.literature_source.value,
+                "web_fallback": _web_fallback(config, plan),
                 "similarity": plan.similarity.value if plan.similarity else None,
                 "notes": plan.notes,
                 "problems": plan.problems,
@@ -192,6 +196,28 @@ def models_list() -> None:
     _print_agent_rows(rows)
 
 
+def _web_fallback(config: AppConfig, plan: AgentPlan) -> str | None:
+    """Whether this agent may add built-in web search at run time (specs/007 FR-018)."""
+    lit = config.literature
+    uses_fallback = (
+        plan.literature_source
+        in (LiteratureSourceKind.SCHOLARLY_API, LiteratureSourceKind.LOCAL_CORPUS)
+        and lit.effective_fallback == LiteratureSourceKind.BUILTIN
+    )
+    if not uses_fallback:
+        return None
+    return "available" if plan.web_fallback else "unavailable"
+
+
+def _literature_text(row: dict[str, Any]) -> str:
+    if row["literature"] == "none":
+        return "none"
+    text = f"{row['literature']}: {row['literature_source']}"
+    if row["web_fallback"] == "available":
+        text += " + web fallback"
+    return text
+
+
 def _print_agent_rows(rows: list[dict[str, Any]]) -> None:
     table = Table(
         "agent", "profile", "model", "location", "settings", "json", "literature", "notes"
@@ -206,7 +232,7 @@ def _print_agent_rows(rows: list[dict[str, Any]]) -> None:
             location,
             json.dumps(r["settings"]) if r["settings"] else "",
             r["structured_output"],
-            r["literature"],
+            _literature_text(r),
             notes,
         )
     console.print(table)
@@ -769,11 +795,12 @@ def hypotheses_show(hypothesis_id: str) -> None:
     if sources:
         console.print("\n[bold]Sources[/bold]")
         for s in sources:
-            console.print(f"  [{s.id}] {s.title} {s.url}")
+            console.print(escape(f"  [{s.id}] {s.title} {s.url} ({source_facts(s)})"))
     console.print(f"\n[bold]Reviews ({len(reviews)})[/bold]")
     for r in reviews:
         critique = readable(truncate(r.critique, 600))
-        console.print(f"  {r.kind.value} / {r.verdict.value} {r.scores}\n    {critique}")
+        evidence = f" evidence: {r.evidence_strength.value}" if r.evidence_strength else ""
+        console.print(f"  {r.kind.value} / {r.verdict.value} {r.scores}{evidence}\n    {critique}")
     console.print(f"\n[bold]Matches ({len(matches)})[/bold]")
     for m in matches:
         other = m.b_id if m.a_id == h.id else m.a_id

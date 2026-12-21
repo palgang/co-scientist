@@ -93,6 +93,7 @@ class ScriptedScientist:
                         "critique": "Scripted critique.",
                         "unsupported_claims": [],
                         "citations": source_ids[:1],
+                        "evidence_strength": "moderate",
                     }
                 )
             )

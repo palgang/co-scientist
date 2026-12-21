@@ -247,7 +247,8 @@
           "verdict": "pass",
           "critique": "Plausible and testable.",
           "unsupported_claims": [],
-          "citations": []
+          "citations": [],
+          "evidence_strength": "moderate"
         }
       }
     ]

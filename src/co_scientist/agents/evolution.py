@@ -136,6 +136,7 @@ class EvolutionAgent:
         ctx.collector.add_all(result.sources)
         draft = result.value.hypothesis
         resolved, dropped = ctx.collector.resolve(draft.citations)
+        await ctx.verify_citations(resolved)
         notes = list(ctx.notes)
         if dropped:
             notes.append(f"dropped {len(dropped)} unretrieved citation(s) from '{draft.title}'")
