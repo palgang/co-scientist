@@ -8,3 +8,4 @@
 /.github/dependabot.yml             @palgang
 /.github/CODEOWNERS                 @palgang
 /scripts/security_report.py         @palgang
+/scripts/project_status.py          @palgang

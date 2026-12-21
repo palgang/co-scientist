@@ -121,6 +121,10 @@ apart. Instead:
   - `Part of #123` when it delivers only some of them, for example one slice of a spec's tasks.
     The issue stays open.
   - `N/A` when there is no issue.
+- The same line moves the issue on the project board: a spec pull request puts it in Specifying,
+  a draft in In progress, a ready pull request in In review, and the merge in Verification
+  (`Closes`) or back to In progress (`Part of`). Ready and Done are set by hand. See
+  [Project board status](docs/development.md#project-board-status).
 
 ### Incomplete acceptance criteria
 
