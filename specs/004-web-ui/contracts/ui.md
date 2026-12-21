@@ -7,12 +7,12 @@ Every API call goes to workstream B's API ([003 contracts/api.md](../../003-gcp-
 |---|---|---|---|---|
 | Runs | `#/` | `GET /api/me`, `GET /api/runs`, `GET /api/settings` | each run's title, owner, state, status message, spend; the month's team spend against the cap | "New run" |
 | New run | `#/new` | `GET /api/settings` (default budget), `POST /api/runs` | form: goal, constraints, preferences, seed ideas (one per line), budget (cost, hours, iterations; default prefilled) | submit; a `409` (cap, concurrency) or `422` is shown with its message |
-| Run | `#/runs/{id}` | `GET /api/runs/{id}` every 3 s while active, `GET /api/runs/{id}/hypotheses` | state and status message (refusal reasons verbatim), budget used/left, tasks by agent, leaderboard, model calls and non-EU processing, withheld count | owner/admin only: pause, resume, delete, add hypothesis, mark, review (on the hypothesis); export MD/JSON for everyone |
-| Hypothesis | `#/runs/{id}/h/{hid}` | `GET /api/runs/{id}/hypotheses/{hid}`, `GET /api/runs/{id}/tournament` | unverified label, summary, rationale, experiment, reviews, matches with outcome and debate, rating history (chart and table), cluster, lineage (parents, links), sources (links), provenance (agent, method, model, prompt version, location, non-EU flag) | owner/admin only: mark preferred/rejected, add review |
-| Tournament | `#/runs/{id}/tournament` | `GET /api/runs/{id}/tournament`, `GET /api/runs/{id}/hypotheses` | leaderboard, rating history per hypothesis, matches (participants, format, winner, debate), clusters as research directions | none |
+| Run | `#/runs/{id}` | `GET /api/runs/{id}` every 3 s while active, `GET /api/runs/{id}/hypotheses`, `GET /api/runs/{id}/sources` | state and status message (refusal reasons verbatim), budget used/left, tasks by agent, leaderboard, model calls and non-EU processing, withheld count | owner/admin only: pause, resume, delete, add hypothesis, mark, review (on the hypothesis); export MD/JSON for everyone |
+| Hypothesis | `#/runs/{id}/h/{hid}` | `GET /api/runs/{id}/hypotheses/{hid}`, `GET /api/runs/{id}/tournament`, `GET /api/runs/{id}/sources` | unverified label, summary, rationale, experiment, reviews, matches with outcome and debate, rating history (chart and table), cluster, lineage (parents, links), sources (links), provenance (agent, method, model, prompt version, location, non-EU flag) | owner/admin only: mark preferred/rejected, add review |
+| Tournament | `#/runs/{id}/tournament` | `GET /api/runs/{id}/tournament`, `GET /api/runs/{id}/hypotheses`, `GET /api/runs/{id}/sources` | leaderboard, rating history per hypothesis, matches (participants, format, winner, debate), clusters as research directions | none |
 
 The run view's "Research overview" section, and its extra `GET /api/runs/{id}/overview` call, are
-specified in [specs/005 contracts/ui.md](../../005-run-overview/contracts/ui.md).
+specified in [specs/006 contracts/ui.md](../../006-run-overview/contracts/ui.md).
 
 Rules:
 
@@ -30,3 +30,5 @@ Rules:
   refusal (expired session, lost access, deleted run) replaces the view with its message.
 - A form or control sends one request at a time: a second submit while the first runs is ignored.
 - A malformed link opens its view with the text as given; the API then answers "not found".
+- Source ids inside record text are shown as source titles and research directions by name, never
+  as ids ([005 contracts/api.md](../../005-readable-references/contracts/api.md)).

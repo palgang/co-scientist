@@ -53,7 +53,7 @@ export const tournament = {
   clusters: [{ id: 'clu_1', label: 'Root barriers', member_ids: ['hyp_a', 'hyp_b'] }],
 };
 
-// GET /api/runs/{id}/overview (specs/005 contracts/api.md).
+// GET /api/runs/{id}/overview (specs/006 contracts/api.md).
 export const overview = {
   overview: {
     id: 'meta_o', run_id: 'run_1', iteration: 2, kind: 'overview',

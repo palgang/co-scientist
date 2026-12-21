@@ -55,6 +55,7 @@ export function createApi(fetchImpl = globalThis.fetch.bind(globalThis), base = 
     hypotheses: (id, all = false) => request('GET', `/api/runs/${enc(id)}/hypotheses${all ? '?all=true' : ''}`),
     hypothesis: (id, hid) => request('GET', `/api/runs/${enc(id)}/hypotheses/${enc(hid)}`),
     tournament: (id) => request('GET', `/api/runs/${enc(id)}/tournament`),
+    sources: (id) => request('GET', `/api/runs/${enc(id)}/sources`),
     overview: (id) => request('GET', `/api/runs/${enc(id)}/overview`),
     steer: (id, action, payload) => request('POST', `/api/runs/${enc(id)}/steer`, { action, payload }),
     pause: (id) => request('POST', `/api/runs/${enc(id)}/pause`),

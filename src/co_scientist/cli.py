@@ -13,6 +13,7 @@ from typing import Annotated, Any, NoReturn, TypeVar
 import typer
 from pydantic import BaseModel, ValidationError
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from co_scientist import export, steering, views
@@ -25,7 +26,7 @@ from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus, Scienti
 from co_scientist.models.model_config import ModelKind, ModelSettings
 from co_scientist.models.review import ReviewVerdict
 from co_scientist.models.run import Budget, Run, RunStatus
-from co_scientist.models.telemetry import AgentTask, ModelCallRecord, TaskStatus
+from co_scientist.models.telemetry import AgentTask, ModelCallRecord, SourceRecord, TaskStatus
 from co_scientist.providers.base import Message, ProviderError
 from co_scientist.providers.region_policy import RegionPolicyError, classify, policy_problems
 from co_scientist.providers.registry import (
@@ -33,6 +34,7 @@ from co_scientist.providers.registry import (
     ProviderRegistry,
     plan_agents,
 )
+from co_scientist.references import link_sources, truncate
 from co_scientist.supervisor.supervisor import GoalRefusedError, Supervisor, run_configuration
 from co_scientist.workspace import Workspace
 
@@ -741,17 +743,23 @@ def hypotheses_show(hypothesis_id: str) -> None:
     if state.json_output:
         emit(detail.payload())
         return
-    console.rule(h.title or h.id)
+    run_sources = {s.id: s for s in ws.memory.list(SourceRecord, run_id=h.run_id)}
+
+    def readable(text: str) -> str:
+        # Source ids become "title (url)" (specs/005); record text is never read as markup.
+        return escape(link_sources(text, run_sources, "plain"))
+
+    console.rule(readable(h.title) if h.title else h.id)
     console.print(
         f"id: {h.id}   status: {h.status.value}   elo: {h.elo}   author: {h.author.value}"
         + (f"   mark: {h.scientist_mark.value}" if h.scientist_mark != ScientistMark.NONE else "")
     )
     console.print("[bold]Unverified hypothesis[/bold]: not experimentally validated.")
-    console.print(f"\n[bold]Summary[/bold]\n{h.summary}")
+    console.print(f"\n[bold]Summary[/bold]\n{readable(h.summary)}")
     if h.rationale:
-        console.print(f"\n[bold]Rationale[/bold]\n{h.rationale}")
+        console.print(f"\n[bold]Rationale[/bold]\n{readable(h.rationale)}")
     if h.experiment:
-        console.print(f"\n[bold]Proposed experiment[/bold]\n{h.experiment}")
+        console.print(f"\n[bold]Proposed experiment[/bold]\n{readable(h.experiment)}")
     p = h.provenance
     console.print(
         f"\n[bold]Provenance[/bold]: {p.agent.value if p.agent else 'scientist'} / {p.method}; "
@@ -764,7 +772,8 @@ def hypotheses_show(hypothesis_id: str) -> None:
             console.print(f"  [{s.id}] {s.title} {s.url}")
     console.print(f"\n[bold]Reviews ({len(reviews)})[/bold]")
     for r in reviews:
-        console.print(f"  {r.kind.value} / {r.verdict.value} {r.scores}\n    {r.critique[:600]}")
+        critique = readable(truncate(r.critique, 600))
+        console.print(f"  {r.kind.value} / {r.verdict.value} {r.scores}\n    {critique}")
     console.print(f"\n[bold]Matches ({len(matches)})[/bold]")
     for m in matches:
         other = m.b_id if m.a_id == h.id else m.a_id

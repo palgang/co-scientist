@@ -97,6 +97,53 @@ const STATE_LABEL = {
   completed: 'Completed', refused: 'Refused', failed: 'Failed', deleted: 'Deleted',
 };
 
+// Source ids that models write into text, and unnamed clusters (specs/005 contracts/api.md).
+const SOURCE_ID = /\bsrc_[0-9A-HJKMNP-TV-Z]{26}\b/g;
+export const UNAVAILABLE_SOURCE = 'unavailable source';
+
+function sourceMap(...lists) {
+  const map = new Map();
+  for (const list of lists) for (const s of list || []) map.set(s.id, s);
+  return map;
+}
+
+const sourceLabel = (s) => (s.title || '').trim() || s.url;
+
+function substitute(text, sources, known) {
+  const lookup = sources instanceof Map ? sources : sourceMap(sources);
+  const str = String(text ?? '');
+  const out = [];
+  const push = (part) => {
+    if (typeof part === 'string' && typeof out[out.length - 1] === 'string') out[out.length - 1] += part;
+    else if (part !== '') out.push(part);
+  };
+  let last = 0;
+  for (const m of str.matchAll(SOURCE_ID)) {
+    push(str.slice(last, m.index));
+    const s = lookup.get(m[0]);
+    push(s ? known(s) : UNAVAILABLE_SOURCE);
+    last = m.index + m[0].length;
+  }
+  push(str.slice(last));
+  return out;
+}
+
+// Text with each source id shown as the source's title, linked when its URL is http or https.
+export function sourceText(text, sources) {
+  return substitute(text, sources, (s) => (safeUrl(s.url)
+    ? h('a', { href: safeUrl(s.url), rel: 'noopener noreferrer', target: '_blank' }, sourceLabel(s))
+    : sourceLabel(s)));
+}
+
+// The same as one string, for text that is already inside a link or a heading.
+export function plainSources(text, sources) {
+  return substitute(text, sources, sourceLabel).join('');
+}
+
+export function directionName(cluster, index) {
+  return (cluster.label || '').trim() || `Unlabelled direction ${index + 1}`;
+}
+
 export function unverifiedLabel() {
   return h('span', { class: 'unverified', title: 'Not experimentally validated' }, 'Unverified hypothesis');
 }
@@ -205,40 +252,40 @@ export function newRunView({ settings, error = null, values = {} }) {
       h('button', { type: 'submit' }, 'Start run')));
 }
 
-function hypothesisRows(id, list) {
+function hypothesisRows(id, list, refs) {
   return list.map((x) => h('tr', { 'data-hypothesis': x.id },
     h('td', { class: 'num' }, x.rank || '-'),
-    h('td', null, h('a', { href: hypHref(id, x.id) }, x.title || x.summary), ' ', unverifiedLabel()),
+    h('td', null, h('a', { href: hypHref(id, x.id) }, plainSources(x.title || x.summary, refs)), ' ', unverifiedLabel()),
     h('td', { class: 'num' }, x.elo == null ? '-' : x.elo),
     h('td', { class: 'num' }, x.matches),
     h('td', null, x.status), h('td', null, x.author)));
 }
 
-// The run's research overview and latest feedback (specs/005 contracts/ui.md).
+// The run's research overview and latest feedback (specs/006 contracts/ui.md).
 const MAY_CONTINUE = [...ACTIVE, 'paused', 'stopped'];
 
-function overviewSection(m, data, rows) {
-  const titles = new Map(rows.map((x) => [x.id, x.title || x.summary]));
+function overviewSection(m, data, rows, refs) {
+  const titles = new Map(rows.map((x) => [x.id, plainSources(x.title || x.summary, refs)]));
   const o = data && data.overview;
   const f = data && data.feedback;
   const direction = (d) => [
-    h('h3', null, d.title),
-    d.summary ? h('p', { class: 'prose' }, d.summary) : null,
-    d.hypothesis_ids.length ? h('ul', { 'aria-label': `Hypotheses for ${d.title}` }, d.hypothesis_ids.map((hid) =>
+    h('h3', null, plainSources(d.title, refs)),
+    d.summary ? h('p', { class: 'prose' }, sourceText(d.summary, refs)) : null,
+    d.hypothesis_ids.length ? h('ul', { 'aria-label': `Hypotheses for ${plainSources(d.title, refs)}` }, d.hypothesis_ids.map((hid) =>
       h('li', null, h('a', { href: hypHref(m.id, hid) }, titles.get(hid) || hid), ' ', unverifiedLabel()))) : null,
     d.next_experiments.length ? [h('p', null, 'Suggested next experiments:'),
-      h('ul', { 'aria-label': `Next experiments for ${d.title}` }, d.next_experiments.map((e) => h('li', null, e)))] : null,
+      h('ul', { 'aria-label': `Next experiments for ${plainSources(d.title, refs)}` }, d.next_experiments.map((e) => h('li', null, sourceText(e, refs))))] : null,
   ];
   return h('section', { 'aria-labelledby': 'overview-h', class: 'overview' },
     h('h2', { id: 'overview-h' }, 'Research overview'),
-    o ? [h('p', { class: 'prose' }, o.content), o.directions.map(direction)]
+    o ? [h('p', { class: 'prose' }, sourceText(o.content, refs)), o.directions.map(direction)]
       : h('p', null, MAY_CONTINUE.includes(m.state)
         ? 'The research overview will be written when the run finishes.'
         : 'This run finished without a research overview.'),
-    f ? [h('h3', null, `Latest meta-review feedback (iteration ${f.iteration})`), h('p', { class: 'prose' }, f.content)] : null);
+    f ? [h('h3', null, `Latest meta-review feedback (iteration ${f.iteration})`), h('p', { class: 'prose' }, sourceText(f.content, refs))] : null);
 }
 
-export function runView({ me, detail, rows = [], overview = null, page = 1, error = null, notice = null, values = {} }) {
+export function runView({ me, detail, rows = [], sources = [], overview = null, page = 1, error = null, notice = null, values = {} }) {
   const m = detail.meta;
   const s = detail.status;
   const c = allowedControls(me, m);
@@ -262,7 +309,7 @@ export function runView({ me, detail, rows = [], overview = null, page = 1, erro
       h('p', null, m.goal_text), h('p', null, `Budget (${m.budget_source}): ${budgetText(m.budget)}`),
       h('p', null, `Spend: ${usd(m.spend_usd)} USD, ${m.tokens} tokens`, m.unpriced_calls ? `, ${m.unpriced_calls} calls of unknown cost` : '')),
     s ? [
-      overviewSection(m, overview, rows),
+      overviewSection(m, overview, rows, sourceMap(sources)),
       h('h2', null, 'Progress'),
       table('Budget', ['Limit', 'Used', 'Left', 'Total'], s.budget.map((b) => h('tr', null, h('td', null, b.limit), h('td', { class: 'num' }, b.used), h('td', { class: 'num' }, b.left), h('td', { class: 'num' }, b.total)))),
       table('Tasks by agent', ['Agent', 'Queued', 'Running', 'Done', 'Failed'], Object.entries(s.tasks).map(([agent, t]) =>
@@ -273,7 +320,7 @@ export function runView({ me, detail, rows = [], overview = null, page = 1, erro
       withheld ? h('p', { class: 'withheld' }, `${withheld} hypothesis withheld by the safety screen`) : null,
     ] : h('p', null, m.state === 'refused' ? 'The goal was refused by the safety screen.' : 'Waiting for the run to be planned…'),
     h('h2', null, 'Hypotheses'),
-    rows.length ? table('Hypotheses', ['Rank', 'Hypothesis', 'Elo', 'Matches', 'Status', 'Author'], hypothesisRows(m.id, p.items)) : h('p', null, 'None yet.'),
+    rows.length ? table('Hypotheses', ['Rank', 'Hypothesis', 'Elo', 'Matches', 'Status', 'Author'], hypothesisRows(m.id, p.items, sourceMap(sources))) : h('p', null, 'None yet.'),
     pager(p.page, p.pages, runHref(m.id)),
     c.steer ? h('details', null, h('summary', null, 'Add your own hypothesis'),
       h('form', { 'data-form': 'add-hypothesis' },
@@ -284,41 +331,44 @@ export function runView({ me, detail, rows = [], overview = null, page = 1, erro
         h('button', { type: 'submit' }, 'Add hypothesis'))) : null);
 }
 
-export function hypothesisView({ me, meta, detail, tournament, rows = [], error = null, notice = null, values = {} }) {
+export function hypothesisView({ me, meta, detail, tournament, rows = [], sources: runSources = [], error = null, notice = null, values = {} }) {
   const x = detail.hypothesis;
-  const titles = new Map(rows.map((y) => [y.id, y.title || y.summary]));
+  const sources = detail.sources || [];
+  const refs = sourceMap(runSources, sources);
+  const titles = new Map(rows.map((y) => [y.id, plainSources(y.title || y.summary, refs)]));
   const name = (id) => titles.get(id) || id;
   const c = allowedControls(me, meta);
-  const sources = detail.sources || [];
-  const cluster = (tournament ? tournament.clusters : []).find((k) => k.member_ids.includes(x.id));
+  const clusters = tournament ? tournament.clusters : [];
+  const at = clusters.findIndex((k) => k.member_ids.includes(x.id));
+  const cluster = at < 0 ? null : clusters[at];
   const history = detail.matches.map((m, i) => [String(i + 1), detail.elo_history[i]]);
   return h('section', { 'aria-labelledby': 'hyp-h' },
     h('p', null, h('a', { href: runHref(meta.id) }, 'Back to the run')),
-    h('h1', { id: 'hyp-h' }, x.title || x.summary),
+    h('h1', { id: 'hyp-h' }, plainSources(x.title || x.summary, refs)),
     h('p', null, unverifiedLabel(), ': not experimentally validated.', ` Status ${x.status}`, x.status_reason ? ` (${x.status_reason})` : '',
       `, Elo ${x.elo == null ? '-' : Number(x.elo).toFixed(1)}, author ${x.author}`, x.scientist_mark !== 'none' ? `, marked ${x.scientist_mark} by the scientist` : ''),
     errorBox(error),
     notice ? h('p', { class: 'notice', role: 'status' }, notice) : null,
-    h('h2', null, 'Summary'), h('p', null, x.summary),
-    x.rationale ? [h('h2', null, 'Rationale'), h('p', null, x.rationale)] : null,
-    x.experiment ? [h('h2', null, 'Proposed experiment'), h('p', null, x.experiment)] : null,
+    h('h2', null, 'Summary'), h('p', null, sourceText(x.summary, refs)),
+    x.rationale ? [h('h2', null, 'Rationale'), h('p', null, sourceText(x.rationale, refs))] : null,
+    x.experiment ? [h('h2', null, 'Proposed experiment'), h('p', null, sourceText(x.experiment, refs))] : null,
     h('h2', null, 'Provenance'), provenanceBlock(x.provenance),
     h('h3', null, 'Lineage'),
     x.provenance.parent_ids.length ? h('ul', null, x.provenance.parent_ids.map((pid) => h('li', null, h('a', { href: hypHref(meta.id, pid) }, name(pid))))) : h('p', null, 'No parent hypotheses.'),
-    h('h3', null, 'Research direction'), h('p', null, cluster ? `${cluster.label || cluster.id} (${cluster.member_ids.length} hypotheses)` : 'Not clustered yet.'),
+    h('h3', null, 'Research direction'), h('p', null, cluster ? `${directionName(cluster, at)} (${cluster.member_ids.length} hypotheses)` : 'Not clustered yet.'),
     h('h2', null, 'Sources'),
     sources.length ? h('ul', null, sources.map((src) => h('li', null, safeUrl(src.url) ? h('a', { href: safeUrl(src.url), rel: 'noopener noreferrer', target: '_blank' }, src.title || src.url) : `${src.title} (${src.url})`))) : h('p', null, 'No sources cited.'),
     h('h2', null, `Reviews (${detail.reviews.length})`),
     detail.reviews.map((rv) => h('article', { class: 'review' },
       h('h3', null, `${rv.kind} review by ${rv.reviewer}: ${rv.verdict}`),
       h('p', null, Object.entries(rv.scores || {}).map(([k, v]) => `${k} ${v}`).join(', ')),
-      h('p', { class: 'critique' }, rv.critique))),
+      h('p', { class: 'critique' }, sourceText(rv.critique, refs)))),
     h('h2', null, `Matches (${detail.matches.length})`),
     detail.matches.map((m) => {
       const other = m.a_id === x.id ? m.b_id : m.a_id;
       const outcome = m.winner_id == null ? 'void' : m.winner_id === x.id ? 'won' : 'lost';
       return h('details', { class: 'match' }, h('summary', null, `${m.format} against `, h('a', { href: hypHref(meta.id, other) }, name(other)), `: ${outcome}`),
-        h('p', { class: 'transcript' }, m.transcript || 'No debate recorded.'));
+        h('p', { class: 'transcript' }, m.transcript ? sourceText(m.transcript, refs) : 'No debate recorded.'));
     }),
     history.length ? [h('h2', null, 'Rating history'), ratingChart(history, `Rating history of ${x.id}`),
       table('Rating history', ['Match', 'Elo after'], history.map(([n, e]) => h('tr', null, h('td', null, n), h('td', { class: 'num' }, Number(e).toFixed(1)))))] : null,
@@ -339,10 +389,11 @@ export function hypothesisView({ me, meta, detail, tournament, rows = [], error 
         h('button', { type: 'submit' }, 'Add review'))) : null);
 }
 
-export function tournamentView({ meta, tournament, rows, page = 1, error = null }) {
+export function tournamentView({ meta, tournament, rows, sources = [], page = 1, error = null }) {
   const top = rows.filter((x) => x.rank).slice(0, 10).map((x) => x.id);
   const shown = paginate(tournament.matches, page);
-  const title = new Map(rows.map((x) => [x.id, x.title || x.summary]));
+  const refs = sourceMap(sources);
+  const title = new Map(rows.map((x) => [x.id, plainSources(x.title || x.summary, refs)]));
   const name = (id) => title.get(id) || id;
   return h('section', { 'aria-labelledby': 'tour-h' },
     h('p', null, h('a', { href: runHref(meta.id) }, 'Back to the run')),
@@ -358,13 +409,13 @@ export function tournamentView({ meta, tournament, rows, page = 1, error = null 
       ratingChart(pts, `Rating history of ${name(hid)}`),
       h('figcaption', null, `${name(hid)}: ${pts.map((p) => Number(p[1]).toFixed(1)).join(' → ')}`))),
     h('h2', null, 'Research directions'),
-    tournament.clusters.length ? h('ul', null, tournament.clusters.map((k) => h('li', null, h('strong', null, k.label || k.id), ': ',
+    tournament.clusters.length ? h('ul', null, tournament.clusters.map((k, i) => h('li', null, h('strong', null, directionName(k, i)), ': ',
       k.member_ids.map((id, i) => [i ? ', ' : '', h('a', { href: hypHref(meta.id, id) }, name(id))])))) : h('p', null, 'No clusters yet.'),
     h('h2', null, `Matches (${tournament.matches.length})`),
     table('Matches', ['Format', 'Hypothesis A', 'Hypothesis B', 'Winner', 'Debate'], shown.items.map((m) => h('tr', { 'data-match': m.id },
       h('td', null, m.format), h('td', null, name(m.a_id)), h('td', null, name(m.b_id)),
       h('td', null, m.winner_id ? `winner: ${name(m.winner_id)}` : 'void'),
-      h('td', null, m.transcript ? h('details', null, h('summary', null, 'Show debate'), h('p', { class: 'transcript' }, m.transcript)) : '-')))),
+      h('td', null, m.transcript ? h('details', null, h('summary', null, 'Show debate'), h('p', { class: 'transcript' }, sourceText(m.transcript, refs))) : '-')))),
     pager(shown.page, shown.pages, `${runHref(meta.id)}/tournament`));
 }
 

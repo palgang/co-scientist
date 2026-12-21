@@ -20,7 +20,7 @@ None: no new dependency, module or configuration.
 
 ## Phase 3: US1 — Read a finished run's overview (P1)
 
-- [x] T006 [US1] Render tests in `tests/ui/js/render.test.mjs`: overview text, directions with titles, summaries, hypothesis links by title with the unverified label (id when unknown), next experiments; markup kept as text; section before "Progress"
+- [x] T006 [US1] Render tests in `tests/ui/js/render.test.mjs`: overview text, directions with titles, summaries, hypothesis links by title with the unverified label (id when unknown), next experiments; markup kept as text; source ids shown by title (specs/005); section before "Progress"
 - [x] T007 [US1] Implement the overview section in `runView` (`src/co_scientist/hosted/ui/render.js`) and load the overview with the hypothesis list in `src/co_scientist/hosted/ui/app.js`; keep line breaks in `styles.css`
 
 ## Phase 4: US2 — Know why there is no overview yet (P1)

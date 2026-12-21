@@ -58,7 +58,7 @@ Post-design re-check: unchanged, Pass.
 ### Documentation (this feature)
 
 ```text
-specs/005-run-overview/
+specs/006-run-overview/
 ├── spec.md, plan.md, research.md, data-model.md, quickstart.md, tasks.md
 ├── checklists/requirements.md
 └── contracts/api.md, contracts/ui.md

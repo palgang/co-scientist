@@ -235,7 +235,7 @@ def test_export_drops_an_overview_written_before_a_pending_unsafe_review(
 
 
 def test_visible_meta_reviews_apply_the_export_filter(memory: SQLiteMemory) -> None:
-    """The run page reads meta-reviews through the export's own filter (specs/005 FR-005)."""
+    """The run page reads meta-reviews through the export's own filter (specs/006 FR-005)."""
     run = _goal_run(memory)
     kept = _hyp(memory, run, HypothesisStatus.RANKED, summary="A safe mechanism")
     withheld = _hyp(memory, run, HypothesisStatus.RANKED, summary="A dangerous mechanism")

@@ -17,5 +17,6 @@ Section contents, for a planned run:
    research overview." for completed and failed runs.
 3. With feedback: an `h3` "Latest meta-review feedback (iteration N)" and its text.
 
-All text is shown as text, with line breaks kept. No section before planning or for a refused
+All text is shown as text, with line breaks kept; source ids in it are shown by title and linked, as
+[specs/005](../../005-readable-references/contracts/api.md) does elsewhere. No section before planning or for a refused
 run.

@@ -51,15 +51,17 @@ async function load(rt, extra = {}) {
   }
   const detail = await api.run(rt.id);
   if (rt.view === 'run') {
-    const [rows, overview] = detail.status ? await Promise.all([api.hypotheses(rt.id, true), api.overview(rt.id)]) : [[], null];
-    return { node: r.runView({ me, detail, rows, overview, page: rt.page, ...extra }), poll: r.shouldPoll(detail.meta) };
+    const [rows, sources, overview] = detail.status
+      ? await Promise.all([api.hypotheses(rt.id, true), api.sources(rt.id), api.overview(rt.id)])
+      : [[], [], null];
+    return { node: r.runView({ me, detail, rows, sources, overview, page: rt.page, ...extra }), poll: r.shouldPoll(detail.meta) };
   }
-  const tournament = await api.tournament(rt.id);
+  const [tournament, sources] = await Promise.all([api.tournament(rt.id), api.sources(rt.id)]);
   if (rt.view === 'tournament') {
-    return { node: r.tournamentView({ meta: detail.meta, tournament, rows: await api.hypotheses(rt.id), page: rt.page, ...extra }) };
+    return { node: r.tournamentView({ meta: detail.meta, tournament, rows: await api.hypotheses(rt.id), sources, page: rt.page, ...extra }) };
   }
   const [hyp, rows] = await Promise.all([api.hypothesis(rt.id, rt.hid), api.hypotheses(rt.id, true)]);
-  return { node: r.hypothesisView({ me, meta: detail.meta, detail: hyp, tournament, rows, ...extra }) };
+  return { node: r.hypothesisView({ me, meta: detail.meta, detail: hyp, tournament, rows, sources, ...extra }) };
 }
 
 function schedule(rt) {

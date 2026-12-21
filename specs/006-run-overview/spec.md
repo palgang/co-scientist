@@ -125,7 +125,9 @@ arrives.
 - **FR-006**: The overview and feedback MUST be available to every member who may view the run,
   under the same access rules as the rest of the run, and through the team API only (specs/004
   FR-C02).
-- **FR-007**: Overview and feedback text MUST be shown as plain text, never interpreted as markup.
+- **FR-007**: Overview and feedback text MUST be shown as plain text, never interpreted as markup,
+  with source ids in it shown as the sources' titles, as elsewhere on the page
+  (specs/005-readable-references).
 - **FR-008**: While the run is active, the feedback and overview MUST refresh with the rest of the
   page, without a manual reload.
 - **FR-009**: Tests MUST be offline, against a stub API or a local workspace.
@@ -163,6 +165,7 @@ arrives.
 - The hypothesis engine's meta-review records and export filtering (specs/001-hypothesis-engine
   FR-011, FR-012, FR-021).
 - The team API (specs/003-gcp-team-workers) and the web UI (specs/004-web-ui).
+- Readable source references in model text (specs/005-readable-references).
 
 ## Out of Scope
 
