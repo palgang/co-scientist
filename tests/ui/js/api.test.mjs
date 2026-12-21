@@ -62,17 +62,18 @@ test('network failures are reported, not thrown raw', async () => {
 test('paths are encoded and every route is reachable', async () => {
   const seen = [];
   const ok = () => ({ status: 200, body: {} });
-  const api = createApi(fakeFetch(Array.from({ length: 13 }, ok), seen));
+  const api = createApi(fakeFetch(Array.from({ length: 14 }, ok), seen));
   await api.me(); await api.settings(); await api.runs(); await api.run('hr_1');
   await api.hypotheses('hr_1', true); await api.hypothesis('hr_1', 'hyp/x'); await api.tournament('hr_1');
-  await api.sources('hr_1');
+  await api.sources('hr_1'); await api.overview('hr_1');
   await api.steer('hr_1', 'mark', { hypothesis_id: 'h', mark: 'preferred' });
   await api.pause('hr_1'); await api.resume('hr_1');
   await api.remove('hr_1');
   assert.deepEqual(seen.map((s) => `${s.init.method} ${s.url}`), [
     'GET /api/me', 'GET /api/settings', 'GET /api/runs', 'GET /api/runs/hr_1',
     'GET /api/runs/hr_1/hypotheses?all=true', 'GET /api/runs/hr_1/hypotheses/hyp%2Fx', 'GET /api/runs/hr_1/tournament',
-    'GET /api/runs/hr_1/sources', 'POST /api/runs/hr_1/steer', 'POST /api/runs/hr_1/pause', 'POST /api/runs/hr_1/resume', 'DELETE /api/runs/hr_1',
+    'GET /api/runs/hr_1/sources', 'GET /api/runs/hr_1/overview',
+    'POST /api/runs/hr_1/steer', 'POST /api/runs/hr_1/pause', 'POST /api/runs/hr_1/resume', 'DELETE /api/runs/hr_1',
   ]);
 });
 

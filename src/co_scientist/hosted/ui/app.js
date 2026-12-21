@@ -51,8 +51,10 @@ async function load(rt, extra = {}) {
   }
   const detail = await api.run(rt.id);
   if (rt.view === 'run') {
-    const [rows, sources] = detail.status ? await Promise.all([api.hypotheses(rt.id, true), api.sources(rt.id)]) : [[], []];
-    return { node: r.runView({ me, detail, rows, sources, page: rt.page, ...extra }), poll: r.shouldPoll(detail.meta) };
+    const [rows, sources, overview] = detail.status
+      ? await Promise.all([api.hypotheses(rt.id, true), api.sources(rt.id), api.overview(rt.id)])
+      : [[], [], null];
+    return { node: r.runView({ me, detail, rows, sources, overview, page: rt.page, ...extra }), poll: r.shouldPoll(detail.meta) };
   }
   const [tournament, sources] = await Promise.all([api.tournament(rt.id), api.sources(rt.id)]);
   if (rt.view === 'tournament') {

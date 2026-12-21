@@ -296,6 +296,22 @@ def create_app(
             for s in ws[0].list(SourceRecord, run_id=ws[1].id)
         ]
 
+    @app.get("/api/runs/{run_id}/overview")
+    def overview(who: Caller, run_id: str) -> dict[str, Any]:
+        """The latest research overview and feedback, as the export would show them (specs/006)."""
+        meta = find_run(run_id)
+        ws = workspace(meta)
+        if ws is None:
+            return {"overview": None, "feedback": None}
+        metas = export.visible_meta_reviews(ws[0], ws[1].id)
+        overviews = [m for m in metas if m.kind == export.OVERVIEW]
+        feedback = [m for m in metas if m.kind != export.OVERVIEW]
+        latest = max(feedback, key=lambda m: (m.iteration, m.created_at), default=None)
+        return {
+            "overview": overviews[-1].model_dump(mode="json") if overviews else None,
+            "feedback": latest.model_dump(mode="json") if latest else None,
+        }
+
     @app.get("/api/runs/{run_id}/export")
     def export_run(who: Caller, run_id: str, format: Literal["md", "json"] = "md") -> Response:
         meta = find_run(run_id)

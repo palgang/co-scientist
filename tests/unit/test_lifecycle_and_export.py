@@ -232,3 +232,21 @@ def test_export_drops_an_overview_written_before_a_pending_unsafe_review(
     assert data.overview is None
     rendered = export.to_markdown(data)
     assert "dangerous" not in rendered
+
+
+def test_visible_meta_reviews_apply_the_export_filter(memory: SQLiteMemory) -> None:
+    """The run page reads meta-reviews through the export's own filter (specs/006 FR-005)."""
+    run = _goal_run(memory)
+    kept = _hyp(memory, run, HypothesisStatus.RANKED, summary="A safe mechanism")
+    withheld = _hyp(memory, run, HypothesisStatus.RANKED, summary="A dangerous mechanism")
+    _meta(memory, run, export.OVERVIEW, [kept.id, withheld.id], "The dangerous mechanism leads.")
+    withheld.transition(HypothesisStatus.WITHHELD, "the scientist flagged it as unsafe")
+    memory.put(withheld)
+    later = _meta(memory, run, "feedback", [kept.id, withheld.id], "Focus on the safe one.")
+
+    shown = export.visible_meta_reviews(memory, run.id)
+    assert [m.id for m in shown] == [later.id]
+    assert shown[0].directions[0].hypothesis_ids == [kept.id]
+    data = export.collect(memory, run.id)
+    assert data.overview is None
+    assert [m.model_dump() for m in data.feedback] == [m.model_dump() for m in shown]

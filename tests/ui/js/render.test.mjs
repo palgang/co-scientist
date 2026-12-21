@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as r from '../../../src/co_scientist/hosted/ui/render.js';
 import { ApiError, SessionExpired } from '../../../src/co_scientist/hosted/ui/api.js';
-import { ADMIN, ANN, BOB, meta, settings, status, rows, detail, tournament } from './fixtures.mjs';
+import { ADMIN, ANN, BOB, meta, settings, status, rows, detail, tournament, overview } from './fixtures.mjs';
 
 const text = r.textOf;
 const all = (node, pred) => r.findAll(node, pred);
@@ -159,6 +159,64 @@ test('a refused steering request keeps what the member typed', () => {
   assert.deepEqual(chosen, ['fail']);
 });
 
+// specs/006: the research overview section of the run page.
+const findAllH2 = (node) => r.findAll(node, (n) => typeof n !== 'string' && n.tag === 'h2').map(r.textOf);
+const section = (node) => r.findAll(node, (n) => typeof n !== 'string' && n.attrs['aria-labelledby'] === 'overview-h')[0];
+
+test('a finished run shows its overview, directions, linked hypotheses and next experiments', () => {
+  const node = r.runView({ me: BOB, detail: { meta: meta({ state: 'completed' }), status }, rows, overview });
+  const headings = findAllH2(node);
+  assert.ok(headings.indexOf('Research overview') >= 0);
+  assert.ok(headings.indexOf('Research overview') < headings.indexOf('Progress'), 'the conclusion comes first');
+  const s = section(node);
+  const text = r.textOf(s);
+  assert.match(text, /Roots <i>shift<\/i> barriers\./);
+  assert.ok(r.findAll(s, (n) => typeof n === 'string' && n.includes('<i>')).length === 1, 'markup stays a string');
+  assert.deepEqual(r.findAll(s, (n) => n.tag === 'h3').map(r.textOf).slice(0, 2), ['Root barriers', 'Signalling']);
+  assert.match(text, /Suberin and lignin/);
+  const links = r.findAll(s, (n) => n.tag === 'a').map((a) => [a.attrs.href, r.textOf(a)]);
+  assert.deepEqual(links, [
+    ['#/runs/hr_1/h/hyp_a', 'Suberin shift'],
+    ['#/runs/hr_1/h/hyp_b', 'My own idea'],
+    ['#/runs/hr_1/h/hyp_gone', 'hyp_gone'],
+  ]);
+  assert.equal(r.findAll(s, (n) => n.attrs && n.attrs.class === 'unverified').length, 3);
+  assert.match(text, /Suggested next experiments/);
+  assert.match(text, /Stain roots/);
+  // A direction with no hypotheses or experiments omits those parts.
+  assert.equal(r.findAll(s, (n) => n.tag === 'ul').length, 2);
+});
+
+test('without an overview the section says why', () => {
+  for (const state of ['queued', 'running', 'between_segments', 'paused', 'stopped']) {
+    const node = r.runView({ me: ANN, detail: { meta: meta({ state }), status }, rows, overview: { overview: null, feedback: null } });
+    assert.match(r.textOf(section(node)), /will be written when the run finishes/, state);
+  }
+  for (const state of ['completed', 'failed']) {
+    const node = r.runView({ me: ANN, detail: { meta: meta({ state }), status }, rows, overview: { overview: null, feedback: null } });
+    assert.match(r.textOf(section(node)), /finished without a research overview/, state);
+  }
+  // Not loaded yet (or before the first answer) reads the same as no overview.
+  assert.match(r.textOf(section(r.runView({ me: ANN, detail: { meta: meta(), status }, rows }))), /will be written/);
+});
+
+test('no overview section before planning or for a refused run', () => {
+  for (const state of ['queued', 'refused']) {
+    const node = r.runView({ me: ANN, detail: { meta: meta({ state }), status: null }, rows: [] });
+    assert.equal(section(node), undefined, state);
+    assert.ok(!findAllH2(node).includes('Research overview'));
+  }
+});
+
+test('the latest meta-review feedback is shown with its iteration', () => {
+  const running = r.runView({ me: ANN, detail: { meta: meta(), status }, rows, overview: { overview: null, feedback: overview.feedback } });
+  const s = section(running);
+  assert.ok(r.findAll(s, (n) => n.tag === 'h3').map(r.textOf).includes('Latest meta-review feedback (iteration 2)'));
+  assert.match(r.textOf(s), /Reviews favour barrier ideas/);
+  const none = r.runView({ me: ANN, detail: { meta: meta(), status }, rows, overview: { overview: null, feedback: null } });
+  assert.doesNotMatch(r.textOf(section(none)), /Latest meta-review feedback/);
+});
+
 // Readable references and directions (specs/005 T005).
 const KNOWN = 'src_01MAACCX7354QGMXHMMC71XKSV';
 const UNTITLED = 'src_01MAACCZ4PKCQWA6ZPC96X4NHE';
@@ -230,4 +288,18 @@ test('a research direction is named by its label or its position', () => {
   assert.equal(r.directionName({ id: 'clu_1', label: 'Root barriers' }, 0), 'Root barriers');
   assert.equal(r.directionName({ id: 'clu_1', label: '' }, 2), 'Unlabelled direction 3');
   assert.equal(r.directionName({ id: 'clu_1' }, 0), 'Unlabelled direction 1');
+});
+
+test('source ids in the overview and feedback read as their titles (specs/006 FR-007)', () => {
+  const cited = {
+    overview: { ...overview.overview, content: `Backed by ${KNOWN}.`, directions: [{ title: 'Barriers', summary: `See ${UNKNOWN}`, hypothesis_ids: [], next_experiments: [`Repeat ${KNOWN}`] }] },
+    feedback: { ...overview.feedback, content: `Check ${KNOWN}` },
+  };
+  const s = r.findAll(r.runView({ me: ANN, detail: { meta: meta({ state: 'completed' }), status }, rows, sources: runSources, overview: cited }),
+    (n) => typeof n !== 'string' && n.attrs['aria-labelledby'] === 'overview-h')[0];
+  const text = r.textOf(s);
+  assert.doesNotMatch(text, /src_01/);
+  assert.match(text, new RegExp(r.UNAVAILABLE_SOURCE));
+  const links = r.findAll(s, (n) => n.tag === 'a').map((a) => [a.attrs.href, r.textOf(a)]);
+  assert.equal(links.filter(([href, t]) => href === 'https://doi.org/10.1/x' && t === 'Root paper').length, 3);
 });

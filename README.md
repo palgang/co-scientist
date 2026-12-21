@@ -130,8 +130,10 @@ PROJECT=my-project deploy/gcp/teardown.sh
 ```
 
 Members use the web UI at the service's address: start a run from a goal, watch its progress,
-steer it, read each hypothesis with its reviews, matches, rating history, lineage, sources and
-provenance (all labelled unverified), follow the tournament, and export the results. Sources that
+read its research overview and the latest meta-review feedback on the run page (or why there is
+no overview yet), steer it, read each hypothesis with its reviews, matches, rating history,
+lineage, sources and provenance (all labelled unverified), follow the tournament, and export the
+results. Sources that
 the models cite by id inside the text are shown by title, linked to the source; an id that no
 retrieved source has reads "unavailable source". A research direction the Proximity agent could not
 name reads "Unlabelled direction N".

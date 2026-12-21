@@ -52,3 +52,16 @@ export const tournament = {
   elo_history: { hyp_a: [['2026-12-20T10:01:00Z', 1216], ['2026-12-20T10:02:00Z', 1201]], hyp_b: [['2026-12-20T10:01:00Z', 1184]] },
   clusters: [{ id: 'clu_1', label: 'Root barriers', member_ids: ['hyp_a', 'hyp_b'] }],
 };
+
+// GET /api/runs/{id}/overview (specs/006 contracts/api.md).
+export const overview = {
+  overview: {
+    id: 'meta_o', run_id: 'run_1', iteration: 2, kind: 'overview',
+    content: 'Roots <i>shift</i> barriers.\nSecond line.',
+    directions: [
+      { title: 'Root barriers', summary: 'Suberin and lignin', hypothesis_ids: ['hyp_a', 'hyp_b', 'hyp_gone'], next_experiments: ['Stain roots', 'Measure flux'] },
+      { title: 'Signalling', summary: 'ABA cues', hypothesis_ids: [], next_experiments: [] },
+    ],
+  },
+  feedback: { id: 'meta_f', run_id: 'run_1', iteration: 2, kind: 'feedback', content: 'Reviews favour barrier ideas.', directions: [] },
+};

@@ -11,6 +11,9 @@ Every API call goes to workstream B's API ([003 contracts/api.md](../../003-gcp-
 | Hypothesis | `#/runs/{id}/h/{hid}` | `GET /api/runs/{id}/hypotheses/{hid}`, `GET /api/runs/{id}/tournament`, `GET /api/runs/{id}/sources` | unverified label, summary, rationale, experiment, reviews, matches with outcome and debate, rating history (chart and table), cluster, lineage (parents, links), sources (links), provenance (agent, method, model, prompt version, location, non-EU flag) | owner/admin only: mark preferred/rejected, add review |
 | Tournament | `#/runs/{id}/tournament` | `GET /api/runs/{id}/tournament`, `GET /api/runs/{id}/hypotheses`, `GET /api/runs/{id}/sources` | leaderboard, rating history per hypothesis, matches (participants, format, winner, debate), clusters as research directions | none |
 
+The run view's "Research overview" section, and its extra `GET /api/runs/{id}/overview` call, are
+specified in [specs/006 contracts/ui.md](../../006-run-overview/contracts/ui.md).
+
 Rules:
 
 - Controls the API would refuse are not offered: steering, pause, resume and delete appear only for
