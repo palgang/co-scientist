@@ -16,6 +16,7 @@ Record shapes mirror [data-model.md](../data-model.md) and the CLI's JSON output
 | `GET /api/runs/{id}/hypotheses` | any member | ranked list as `hypotheses list --json`; `?all=true` includes rejected (never withheld) |
 | `GET /api/runs/{id}/hypotheses/{hid}` | any member | `hypotheses show --json`: text, reviews, matches, Elo history, cluster, lineage, sources, provenance |
 | `GET /api/runs/{id}/tournament` | any member | `{matches[], elo_history{hid: [[at, elo]]}, clusters[]}` without withheld hypotheses |
+| `GET /api/runs/{id}/sources` | any member | `[{id, title, url}]`: every source retrieved during the run, oldest first; `[]` before planning ([005](../../005-readable-references/contracts/api.md)) |
 | `GET /api/runs/{id}/export?format=md\|json` | any member | the CLI export as a download |
 | `POST /api/runs/{id}/steer` | owner or admin | `202 SteeringRequest`. Body `{action, payload}` with `action` in `add_hypothesis`, `add_review`, `mark` |
 | `POST /api/runs/{id}/pause` | owner or admin | `202`; the run pauses after in-flight tasks |

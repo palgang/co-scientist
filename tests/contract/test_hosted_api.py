@@ -23,6 +23,7 @@ from co_scientist.hosted.team import Team
 from co_scientist.hosted.worker import Worker, WorkerOptions
 from co_scientist.models.hypothesis import Hypothesis, HypothesisAuthor, HypothesisStatus
 from co_scientist.models.run import Budget, Run
+from co_scientist.models.telemetry import SourceRecord
 from tests.integration.test_hosted_runs import fake_registry
 
 ADMIN, ANN, BOB = "boss@lab.eu", "ann@lab.eu", "bob@lab.eu"
@@ -76,6 +77,7 @@ ROUTES = [
     ("GET", "/api/runs/hr_x/hypotheses"),
     ("GET", "/api/runs/hr_x/hypotheses/hyp_x"),
     ("GET", "/api/runs/hr_x/tournament"),
+    ("GET", "/api/runs/hr_x/sources"),
     ("GET", "/api/runs/hr_x/export"),
     ("POST", "/api/runs/hr_x/steer"),
     ("POST", "/api/runs/hr_x/pause"),
@@ -232,6 +234,11 @@ async def test_results_match_the_cli_json_and_steering_reaches_the_worker(env: E
     played = {m["a_id"] for m in board["matches"]} | {m["b_id"] for m in board["matches"]}
     assert set(board["elo_history"]) == played
 
+    sources = env.call("GET", f"/api/runs/{run_id}/sources").json()
+    retrieved = memory.list(SourceRecord, run_id=run.id)
+    assert retrieved, "the run retrieved sources"
+    assert sources == [{"id": s.id, "title": s.title, "url": s.url} for s in retrieved]
+
     md = env.call("GET", f"/api/runs/{run_id}/export")
     assert md.status_code == 200
     assert md.headers["content-disposition"] == f'attachment; filename="{run_id}.md"'
@@ -312,3 +319,9 @@ def test_a_refused_run_cannot_be_steered(env: Env) -> None:
     response = env.call("POST", f"/api/runs/{run_id}/steer", json=steer)
     assert response.status_code == 409
     assert response.json()["error"] == "not_steerable"
+
+
+def test_sources_of_a_run_before_planning_and_of_an_unknown_run(env: Env) -> None:
+    run_id = env.start()["id"]
+    assert env.call("GET", f"/api/runs/{run_id}/sources").json() == []
+    assert env.call("GET", "/api/runs/hr_unknown/sources").status_code == 404

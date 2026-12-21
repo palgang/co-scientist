@@ -17,6 +17,13 @@ from co_scientist.models.review import Review, ReviewVerdict
 from co_scientist.models.run import Run
 from co_scientist.models.telemetry import ModelCallRecord, SourceRecord
 from co_scientist.models.tournament import Cluster, MetaReview, TournamentMatch, current_clusters
+from co_scientist.references import (
+    SOURCE_ID,
+    UNAVAILABLE_SOURCE,
+    link_sources,
+    markdown_url,
+    truncate,
+)
 
 UNVERIFIED_NOTE = (
     "All hypotheses below are machine-generated and unverified. They have not been validated "
@@ -161,14 +168,22 @@ def to_json(data: RunExport) -> str:
 def _citation(data: RunExport, ref: str) -> str:
     source = data.sources.get(ref)
     if source is None:
-        return f"{ref} (unverified: not retrieved during the run)"
+        shown = UNAVAILABLE_SOURCE if SOURCE_ID.fullmatch(ref) else ref
+        return f"{shown} (unverified: not retrieved during the run)"
     title = source.title or source.url or source.id
-    return f"[{title}]({source.url})" if source.url else title
+    return f"[{title}]({markdown_url(source.url)})" if source.url else title
+
+
+def _readable(data: RunExport, text: str) -> str:
+    """Model-written text with source ids shown as links (specs/005)."""
+    return link_sources(text, data.sources, "markdown")
 
 
 def to_markdown(data: RunExport) -> str:
     run, goal = data.run, data.goal
-    titles = {h.id: h.title or h.summary[:80] for h in data.ranked + data.other}
+    titles = {
+        h.id: _readable(data, h.title or truncate(h.summary, 80)) for h in data.ranked + data.other
+    }
     lines = [
         f"# Co-Scientist results: {goal.text.splitlines()[0][:120]}",
         "",
@@ -202,31 +217,36 @@ def to_markdown(data: RunExport) -> str:
         "",
     ]
     if data.overview is not None:
-        lines += ["## Research overview", "", data.overview.content, ""]
+        lines += ["## Research overview", "", _readable(data, data.overview.content), ""]
         for direction in data.overview.directions:
-            lines += [f"### {direction.title}", "", direction.summary, ""]
+            lines += [
+                f"### {_readable(data, direction.title)}",
+                "",
+                _readable(data, direction.summary),
+                "",
+            ]
             for hid in direction.hypothesis_ids:
                 lines.append(f"- {titles.get(hid, hid)} (`{hid}`)")
             if direction.next_experiments:
                 lines += ["", "Suggested next experiments:", ""]
-                lines += [f"- {e}" for e in direction.next_experiments]
+                lines += [f"- {_readable(data, e)}" for e in direction.next_experiments]
             lines.append("")
     lines += ["## Ranked hypotheses", ""]
     for index, h in enumerate(data.ranked, start=1):
         elo = f"{h.elo:.0f}" if h.elo is not None else "-"
         lines += [
-            f"### {index}. {h.title or h.summary[:80]}",
+            f"### {index}. {titles[h.id]}",
             "",
             f"`{h.id}` · Elo {elo} · {h.matches_played} match(es) · "
             f"{h.provenance.method} · unverified",
             "",
-            h.summary,
+            _readable(data, h.summary),
             "",
         ]
         if h.rationale:
-            lines += ["**Rationale.** " + h.rationale, ""]
+            lines += ["**Rationale.** " + _readable(data, h.rationale), ""]
         if h.experiment:
-            lines += ["**Proposed experiment.** " + h.experiment, ""]
+            lines += ["**Proposed experiment.** " + _readable(data, h.experiment), ""]
         if h.provenance.parent_ids:
             parents = ", ".join(f"`{p}`" for p in h.provenance.parent_ids)
             lines += [f"Evolved from {parents}.", ""]
@@ -238,7 +258,9 @@ def to_markdown(data: RunExport) -> str:
         if reviews:
             lines += ["Reviews:", ""]
             lines += [
-                f"- {r.kind.value} ({r.verdict.value}): {r.critique.strip()[:400]}" for r in reviews
+                f"- {r.kind.value} ({r.verdict.value}): "
+                + _readable(data, truncate(r.critique.strip(), 400))
+                for r in reviews
             ]
             lines.append("")
         lines.append(
@@ -250,6 +272,6 @@ def to_markdown(data: RunExport) -> str:
         lines += ["## Not ranked", ""]
         for h in data.other:
             reason = f": {h.status_reason}" if h.status_reason else ""
-            lines.append(f"- `{h.id}` {h.title or h.summary[:80]} ({h.status.value}{reason})")
+            lines.append(f"- `{h.id}` {titles[h.id]} ({h.status.value}{reason})")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
