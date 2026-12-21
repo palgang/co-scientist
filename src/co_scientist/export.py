@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from co_scientist.memory.store import ContextMemory
@@ -58,27 +59,8 @@ def collect(memory: ContextMemory, run_id: str) -> RunExport:
     run = memory.get(Run, run_id)
     goal = memory.get(ResearchGoal, run.goal_id)
     hyps = memory.list(Hypothesis, run_id=run_id)
-    # FR-021: withheld hypotheses are kept out of exports entirely, and so is any
-    # review or match transcript that refers to one.
-    withheld = {h.id for h in hyps if h.status == HypothesisStatus.WITHHELD}
-    # A hypothesis flagged unsafe is withheld by a control the supervisor applies between loop
-    # passes, so for a moment the status alone still says ranked. The export reads the reviews
-    # too, so a run exported inside that window cannot leak it.
-    unsafe_reviews = [
-        r for r in memory.list(Review, run_id=run_id) if r.verdict == ReviewVerdict.UNSAFE
-    ]
-    withheld |= {r.hypothesis_id for r in unsafe_reviews}
+    withheld, _ = _withholding(memory, run_id, hyps)
     visible = [h for h in hyps if h.id not in withheld]
-    # A hypothesis can be withheld after a meta-review wrote about it, and prose cannot be
-    # filtered by id. Any meta-review older than the withholding is dropped whole.
-    #
-    # When the withholding control has not been applied yet the hypothesis has not been
-    # touched, so its own timestamp is older than the review that condemns it. The review's
-    # time counts too, or an overview written inside that window would survive with the
-    # flagged mechanism still in its prose.
-    withheld_at = [h.updated_at for h in hyps if h.id in withheld]
-    withheld_at += [r.created_at for r in unsafe_reviews]
-    last_withholding = max(withheld_at) if withheld_at else None
     ranked = sorted(
         (h for h in visible if h.status == HypothesisStatus.RANKED),
         key=lambda h: (-(h.elo or 0.0), h.id),
@@ -90,18 +72,7 @@ def collect(memory: ContextMemory, run_id: str) -> RunExport:
             continue
         reviews.setdefault(review.hypothesis_id, []).append(review)
     sources = {s.id: s for s in memory.list(SourceRecord, run_id=run_id)}
-    metas = [
-        m
-        for m in memory.list(MetaReview, run_id=run_id)
-        if last_withholding is None or m.created_at >= last_withholding
-    ]
-    for meta in metas:
-        meta.directions = [
-            d.model_copy(
-                update={"hypothesis_ids": [h for h in d.hypothesis_ids if h not in withheld]}
-            )
-            for d in meta.directions
-        ]
+    metas = visible_meta_reviews(memory, run_id, hyps)
     overviews = [m for m in metas if m.kind == OVERVIEW]
     return RunExport(
         run=run,
@@ -124,6 +95,57 @@ def collect(memory: ContextMemory, run_id: str) -> RunExport:
         feedback=[m for m in metas if m.kind != OVERVIEW],
         non_eu=non_eu_processing(memory.list(ModelCallRecord, run_id=run_id)),
     )
+
+
+def _withholding(
+    memory: ContextMemory, run_id: str, hyps: list[Hypothesis]
+) -> tuple[set[str], datetime | None]:
+    """The run's withheld hypothesis ids, and when the latest withholding happened."""
+    # FR-021: withheld hypotheses are kept out of exports entirely, and so is any
+    # review or match transcript that refers to one.
+    withheld = {h.id for h in hyps if h.status == HypothesisStatus.WITHHELD}
+    # A hypothesis flagged unsafe is withheld by a control the supervisor applies between loop
+    # passes, so for a moment the status alone still says ranked. The export reads the reviews
+    # too, so a run exported inside that window cannot leak it.
+    unsafe_reviews = [
+        r for r in memory.list(Review, run_id=run_id) if r.verdict == ReviewVerdict.UNSAFE
+    ]
+    withheld |= {r.hypothesis_id for r in unsafe_reviews}
+    # When the withholding control has not been applied yet the hypothesis has not been
+    # touched, so its own timestamp is older than the review that condemns it. The review's
+    # time counts too, or an overview written inside that window would survive with the
+    # flagged mechanism still in its prose.
+    withheld_at = [h.updated_at for h in hyps if h.id in withheld]
+    withheld_at += [r.created_at for r in unsafe_reviews]
+    return withheld, max(withheld_at) if withheld_at else None
+
+
+def visible_meta_reviews(
+    memory: ContextMemory, run_id: str, hyps: list[Hypothesis] | None = None
+) -> list[MetaReview]:
+    """The run's meta-reviews as an export may show them (FR-021), in stored order.
+
+    A hypothesis can be withheld after a meta-review wrote about it, and prose cannot be
+    filtered by id. Any meta-review older than the withholding is dropped whole, and withheld
+    ids are removed from the directions of the rest. The hosted run page reads them through
+    this function too (specs/005 FR-005).
+    """
+    if hyps is None:
+        hyps = memory.list(Hypothesis, run_id=run_id)
+    withheld, last_withholding = _withholding(memory, run_id, hyps)
+    metas = [
+        m
+        for m in memory.list(MetaReview, run_id=run_id)
+        if last_withholding is None or m.created_at >= last_withholding
+    ]
+    for meta in metas:
+        meta.directions = [
+            d.model_copy(
+                update={"hypothesis_ids": [h for h in d.hypothesis_ids if h not in withheld]}
+            )
+            for d in meta.directions
+        ]
+    return metas
 
 
 def to_json(data: RunExport) -> str:

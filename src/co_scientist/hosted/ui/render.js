@@ -214,7 +214,31 @@ function hypothesisRows(id, list) {
     h('td', null, x.status), h('td', null, x.author)));
 }
 
-export function runView({ me, detail, rows = [], page = 1, error = null, notice = null, values = {} }) {
+// The run's research overview and latest feedback (specs/005 contracts/ui.md).
+const MAY_CONTINUE = [...ACTIVE, 'paused', 'stopped'];
+
+function overviewSection(m, data, rows) {
+  const titles = new Map(rows.map((x) => [x.id, x.title || x.summary]));
+  const o = data && data.overview;
+  const f = data && data.feedback;
+  const direction = (d) => [
+    h('h3', null, d.title),
+    d.summary ? h('p', { class: 'prose' }, d.summary) : null,
+    d.hypothesis_ids.length ? h('ul', { 'aria-label': `Hypotheses for ${d.title}` }, d.hypothesis_ids.map((hid) =>
+      h('li', null, h('a', { href: hypHref(m.id, hid) }, titles.get(hid) || hid), ' ', unverifiedLabel()))) : null,
+    d.next_experiments.length ? [h('p', null, 'Suggested next experiments:'),
+      h('ul', { 'aria-label': `Next experiments for ${d.title}` }, d.next_experiments.map((e) => h('li', null, e)))] : null,
+  ];
+  return h('section', { 'aria-labelledby': 'overview-h', class: 'overview' },
+    h('h2', { id: 'overview-h' }, 'Research overview'),
+    o ? [h('p', { class: 'prose' }, o.content), o.directions.map(direction)]
+      : h('p', null, MAY_CONTINUE.includes(m.state)
+        ? 'The research overview will be written when the run finishes.'
+        : 'This run finished without a research overview.'),
+    f ? [h('h3', null, `Latest meta-review feedback (iteration ${f.iteration})`), h('p', { class: 'prose' }, f.content)] : null);
+}
+
+export function runView({ me, detail, rows = [], overview = null, page = 1, error = null, notice = null, values = {} }) {
   const m = detail.meta;
   const s = detail.status;
   const c = allowedControls(me, m);
@@ -238,6 +262,7 @@ export function runView({ me, detail, rows = [], page = 1, error = null, notice 
       h('p', null, m.goal_text), h('p', null, `Budget (${m.budget_source}): ${budgetText(m.budget)}`),
       h('p', null, `Spend: ${usd(m.spend_usd)} USD, ${m.tokens} tokens`, m.unpriced_calls ? `, ${m.unpriced_calls} calls of unknown cost` : '')),
     s ? [
+      overviewSection(m, overview, rows),
       h('h2', null, 'Progress'),
       table('Budget', ['Limit', 'Used', 'Left', 'Total'], s.budget.map((b) => h('tr', null, h('td', null, b.limit), h('td', { class: 'num' }, b.used), h('td', { class: 'num' }, b.left), h('td', { class: 'num' }, b.total)))),
       table('Tasks by agent', ['Agent', 'Queued', 'Running', 'Done', 'Failed'], Object.entries(s.tasks).map(([agent, t]) =>

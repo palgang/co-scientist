@@ -130,7 +130,8 @@ PROJECT=my-project deploy/gcp/teardown.sh
 ```
 
 Members use the web UI at the service's address: start a run from a goal, watch its progress,
-steer it, read each hypothesis with its reviews, matches, rating history, lineage, sources and
+read its research overview and the latest meta-review feedback on the run page (or why there is
+no overview yet), steer it, read each hypothesis with its reviews, matches, rating history, lineage, sources and
 provenance (all labelled unverified), follow the tournament, and export the results.
 
 Every run has a budget (the team's default unless the member sets one), and a team-wide monthly

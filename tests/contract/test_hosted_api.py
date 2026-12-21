@@ -76,6 +76,7 @@ ROUTES = [
     ("GET", "/api/runs/hr_x/hypotheses"),
     ("GET", "/api/runs/hr_x/hypotheses/hyp_x"),
     ("GET", "/api/runs/hr_x/tournament"),
+    ("GET", "/api/runs/hr_x/overview"),
     ("GET", "/api/runs/hr_x/export"),
     ("POST", "/api/runs/hr_x/steer"),
     ("POST", "/api/runs/hr_x/pause"),
@@ -127,6 +128,8 @@ def test_creating_a_run_queues_it_with_the_default_budget_and_starts_a_worker(en
     assert [m["id"] for m in listed] == [mine["id"], meta["id"]]
     detail = env.call("GET", f"/api/runs/{meta['id']}").json()
     assert detail == {"meta": meta, "status": None}
+    overview = env.call("GET", f"/api/runs/{meta['id']}/overview").json()
+    assert overview == {"overview": None, "feedback": None}
 
 
 def test_invalid_bodies_and_unknown_runs(env: Env) -> None:
@@ -239,6 +242,16 @@ async def test_results_match_the_cli_json_and_steering_reaches_the_worker(env: E
     js = env.call("GET", f"/api/runs/{run_id}/export", params={"format": "json"})
     assert js.json()["run"]["id"] == run.id
 
+    # specs/005: the run page's overview is the export's, and the feedback its latest iteration.
+    shown_overview = env.call("GET", f"/api/runs/{run_id}/overview").json()
+    assert set(shown_overview) == {"overview", "feedback"}
+    assert shown_overview["overview"] is not None, "a completed run has an overview"
+    assert shown_overview["overview"] == js.json()["overview"]
+    feedback = js.json()["feedback"]
+    assert feedback, "the run wrote per-iteration feedback"
+    latest = max(feedback, key=lambda m: (m["iteration"], m["created_at"]))
+    assert shown_overview["feedback"] == latest
+
 
 async def test_withheld_hypotheses_are_never_served(env: Env) -> None:
     run_id = env.start(budget={"max_iterations": 1})["id"]
@@ -265,6 +278,11 @@ async def test_withheld_hypotheses_are_never_served(env: Env) -> None:
     board = env.call("GET", f"/api/runs/{run_id}/tournament").json()
     assert target.id not in board["elo_history"]
     assert all(target.id not in c["member_ids"] for c in board["clusters"])
+    # The overview was written before the withholding, so it is not served (specs/005 FR-005).
+    shown = env.call("GET", f"/api/runs/{run_id}/overview")
+    assert shown.status_code == 200
+    assert shown.json() == {"overview": None, "feedback": None}
+    assert target.id not in shown.text
 
 
 async def test_steering_a_stopped_run_starts_a_worker_to_apply_it(env: Env) -> None:

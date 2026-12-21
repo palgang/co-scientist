@@ -51,8 +51,8 @@ async function load(rt, extra = {}) {
   }
   const detail = await api.run(rt.id);
   if (rt.view === 'run') {
-    const rows = detail.status ? await api.hypotheses(rt.id, true) : [];
-    return { node: r.runView({ me, detail, rows, page: rt.page, ...extra }), poll: r.shouldPoll(detail.meta) };
+    const [rows, overview] = detail.status ? await Promise.all([api.hypotheses(rt.id, true), api.overview(rt.id)]) : [[], null];
+    return { node: r.runView({ me, detail, rows, overview, page: rt.page, ...extra }), poll: r.shouldPoll(detail.meta) };
   }
   const tournament = await api.tournament(rt.id);
   if (rt.view === 'tournament') {
