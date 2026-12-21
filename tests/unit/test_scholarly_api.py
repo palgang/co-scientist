@@ -216,7 +216,7 @@ async def test_openalex_key_is_redacted_from_request_logs(caplog) -> None:  # ty
 
     caplog.set_level(logging.INFO)
     await Services().source("secret-key").search("q", 5)
-    logged = " ".join(r.getMessage() for r in caplog.records)
-    assert "api.openalex.org" in logged
-    assert "secret-key" not in logged
-    assert "api_key=REDACTED" in logged
+    messages = [r.getMessage() for r in caplog.records]
+    [openalex] = [m for m in messages if m.startswith(f"HTTP Request: GET {OPENALEX}?")]
+    assert "api_key=REDACTED" in openalex
+    assert not any("secret-key" in m for m in messages)
