@@ -192,7 +192,7 @@ model-judged, so similarity costs model calls only when a configuration asks for
 
 ## SourceRecord
 
-`id`, `run_id`, `url`, `title`, `retrieved_at`, `excerpt`. Created only from tool results. Since specs/007 also `kind`, `retracted`, `doi`, `doi_check` (see [specs/007 data-model.md](../007-credible-literature-sources/data-model.md)).
+`id`, `run_id`, `url`, `title`, `retrieved_at`, `excerpt`. Created only from tool results. Since specs/007 also `kind`, `retracted`, `doi`, `doi_check`, `retrieved_from` (see [specs/007 data-model.md](../007-credible-literature-sources/data-model.md)).
 
 ## AgentTask
 

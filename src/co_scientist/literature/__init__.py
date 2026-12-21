@@ -72,6 +72,7 @@ class SourceCollector:
             kind=ref.kind or classify_url(ref.url),
             retracted=ref.retracted,
             doi=normalize_doi(ref.doi) or doi_from_url(ref.url),
+            retrieved_from=ref.retrieved_from,
         )
         self.records[record.id] = record
         self._by_url[ref.url] = record.id

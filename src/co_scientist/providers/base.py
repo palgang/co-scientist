@@ -63,6 +63,8 @@ class SourceRef(BaseModel):
     kind: SourceKind | None = None
     retracted: bool = False
     doi: str | None = None
+    # The service that returned it, e.g. "OpenAlex"; empty for provider web search.
+    retrieved_from: str = ""
 
 
 class Usage(BaseModel):

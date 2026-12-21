@@ -145,6 +145,10 @@ async def test_every_hit_is_labelled() -> None:
     assert by_title["Dataset"].kind == SourceKind.UNKNOWN
     assert by_title["Dataset"].url == "https://openalex.org/W5"
     assert by_title["An arXiv paper"].kind == SourceKind.PREPRINT
+    # The service each hit came from is recorded (issue #44, part 4).
+    assert journal.retrieved_from == "Europe PMC"
+    assert conference.retrieved_from == "OpenAlex"
+    assert by_title["An arXiv paper"].retrieved_from == "arXiv"
 
 
 async def test_a_work_two_services_return_appears_once() -> None:

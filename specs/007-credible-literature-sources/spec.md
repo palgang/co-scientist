@@ -217,7 +217,7 @@ carries the evidence strength and the prompt shows each source's type and retrac
   the result limit fairly between the services, return each work once when services return the same
   DOI, and keep returning hits from the services that answer when one fails.
 - **FR-009**: Sources MUST record their DOI where one is known (from the service's metadata or a
-  DOI address).
+  DOI address), and the search service that returned them.
 - **FR-010**: When a hypothesis or a review cites a source with a DOI and DOI checks are on, the
   system MUST check the DOI against Crossref and record on the source one of: verified (a record
   exists and its title matches), mismatch (a record exists with a different title), not found, or
@@ -251,8 +251,8 @@ carries the evidence strength and the prompt shows each source's type and retrac
 ### Key Entities
 
 - **Source** (extends the 001 SourceRecord): adds type (peer-reviewed, preprint, web, local,
-  unknown), retracted flag, DOI (optional) and DOI check result (verified, mismatch, not found, not
-  checked).
+  unknown), retracted flag, DOI (optional), DOI check result (verified, mismatch, not found, not
+  checked) and the service it was retrieved from.
 - **Review** (extends the 001 Review): adds evidence strength (strong, moderate, weak, none;
   absent on reviews without a literature judgement).
 - **Literature settings** (extends the 001 run configuration): the default source changes, the

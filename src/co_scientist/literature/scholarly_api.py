@@ -93,6 +93,7 @@ class ScholarlyApiSource:
                     else SourceKind.PEER_REVIEWED,
                     retracted=any(str(t).lower() == RETRACTED_PUB_TYPE for t in pub_types),
                     doi=doi,
+                    retrieved_from="Europe PMC",
                 )
             )
         return hits
@@ -125,6 +126,7 @@ class ScholarlyApiSource:
                     kind=_openalex_kind(work),
                     retracted=bool(work.get("is_retracted")),
                     doi=doi,
+                    retrieved_from="OpenAlex",
                 )
             )
         return hits
@@ -153,6 +155,7 @@ class ScholarlyApiSource:
                         title=f"{title} (arXiv)",
                         excerpt=summary,
                         kind=SourceKind.PREPRINT,
+                        retrieved_from="arXiv",
                     )
                 )
         return hits

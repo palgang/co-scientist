@@ -195,8 +195,10 @@ def test_collector_keeps_labels_and_classifies_web_hits() -> None:
             kind=SourceKind.PEER_REVIEWED,
             retracted=True,
             doi="10.1234/a",
+            retrieved_from="OpenAlex",
         )
     )
+    assert labelled.retrieved_from == "OpenAlex"
     web = collector.add(SourceRef(url="https://blog.example.org/post", title="Blog"))
     preprint = collector.add(SourceRef(url="https://www.biorxiv.org/content/x", title="P"))
     doi_page = collector.add(SourceRef(url="https://doi.org/10.1038/abc", title="D"))

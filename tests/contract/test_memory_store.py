@@ -169,7 +169,7 @@ def test_records_from_before_credibility_fields_still_load(memory: SQLiteMemory)
         verdict=ReviewVerdict.PASS,
     )
     source_json = old_source.model_dump(
-        mode="json", exclude={"kind", "retracted", "doi", "doi_check"}
+        mode="json", exclude={"kind", "retracted", "doi", "doi_check", "retrieved_from"}
     )
     review_json = old_review.model_dump(mode="json", exclude={"evidence_strength"})
     loaded = SourceRecord.model_validate(source_json)

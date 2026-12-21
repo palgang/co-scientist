@@ -11,10 +11,11 @@ with defaults, so stored records from earlier versions load unchanged (FR-017).
 | retracted | bool | `false` | From Europe PMC or OpenAlex metadata |
 | doi | string or null | null | Lower case, without `https://doi.org/` |
 | doi_check | enum: `verified`, `mismatch`, `not_found`, `not_checked` | `not_checked` | Set when a hypothesis or review cites the source |
+| retrieved_from | string | `""` | The search service: `Europe PMC`, `OpenAlex`, `arXiv` or `local corpus`; empty for provider web search |
 
 ## SourceRef (provider interface, not persisted)
 
-Gains `kind` (null: classify from the URL), `retracted` and `doi`, which the collector copies to
+Gains `kind` (null: classify from the URL), `retracted`, `doi` and `retrieved_from`, which the collector copies to
 the `SourceRecord`.
 
 ## Review (kind `review`)

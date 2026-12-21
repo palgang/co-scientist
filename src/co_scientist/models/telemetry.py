@@ -44,6 +44,9 @@ class SourceRecord(Record):
     retracted: bool = False
     doi: str | None = None
     doi_check: DoiCheck = DoiCheck.NOT_CHECKED
+    # The search service that returned it ("Europe PMC", "OpenAlex", "arXiv", ...); empty for
+    # provider web search and records from earlier versions.
+    retrieved_from: str = ""
 
 
 class TaskStatus(StrEnum):

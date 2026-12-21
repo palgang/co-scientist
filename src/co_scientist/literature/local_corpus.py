@@ -79,6 +79,7 @@ class LocalCorpusSource:
                 title=self._chunks[i].title,
                 excerpt=self._chunks[i].text,
                 kind=SourceKind.LOCAL,
+                retrieved_from="local corpus",
             )
             for i in ranked[:limit]
         ]
