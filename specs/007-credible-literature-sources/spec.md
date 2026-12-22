@@ -236,7 +236,7 @@ carries the evidence strength and the prompt shows each source's type and retrac
 - **FR-014**: Sources shown to a model (search results, retrieved sources, sources a parent cites)
   MUST show each source's type, and mark retracted sources as retracted.
 - **FR-015**: Full and deep reviews MUST record an evidence strength (strong, moderate, weak or
-  none). Their prompts MUST ask the model to judge evidence strength, to weigh peer-reviewed work
+  none), except in a run without literature search (specs/008 FR-005). Their prompts MUST ask the model to judge evidence strength, to weigh peer-reviewed work
   above preprints and web pages, and to give no weight to retracted work. The prompt versions MUST
   change so provenance shows which prompt produced each review.
 - **FR-016**: Wherever a hypothesis's sources are listed (web UI, `hypotheses show`, Markdown and

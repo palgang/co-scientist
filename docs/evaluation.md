@@ -85,6 +85,31 @@ Record alongside the packets: the configuration file, the model profiles and ver
 ids, the token and cost usage, and the date. A later round on different models is a different
 measurement and must be reported separately.
 
+## Comparing runs with and without literature search
+
+A second comparison asks whether searching for sources improves the hypotheses. It is not SC-004:
+both sides come from the system, and only literature search differs. The switch covers generation,
+full and deep reviews and evidence-strengthening evolution together, so the result does not show
+which of them made the difference.
+
+```bash
+uv run co-scientist run plan <goal-id> --budget-cost 4 --max-iterations 1
+uv run co-scientist run plan <goal-id> --budget-cost 4 --max-iterations 1 --no-literature
+# Planning writes criteria for each run: give the second run the first one's.
+uv run co-scientist run edit <search-off-run-id> --criterion "<criterion>" --criterion "<criterion>"
+uv run co-scientist run start <search-on-run-id> --seed 1
+uv run co-scientist run start <search-off-run-id> --seed 1
+
+uv run python scripts/evaluation_materials.py \
+  --workspace ./ws --out ./evaluation/sources-1 \
+  --pair <search-on-run-id> <search-off-run-id> --top 3 --seed 1
+```
+
+`--pair` matches system-written hypotheses by rank and removes source ids, web addresses and DOIs.
+It refuses runs that differ in anything but literature search, did not complete, stopped on their
+budget, or (with search on) cited nothing. Author names in prose can remain, so also ask reviewers
+which side they think used sources, and report how often they were right.
+
 ## What each reviewer answers
 
 For every comparison, in this order:

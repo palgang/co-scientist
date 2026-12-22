@@ -72,6 +72,11 @@ class AgentContext:
     def feedback_block(self) -> str:
         return f"Feedback from earlier review rounds:\n{self.feedback}" if self.feedback else ""
 
+    @property
+    def searches(self) -> bool:
+        """Whether this agent can search; without it, `_off` prompts apply (specs/008 FR-003)."""
+        return self.plan.literature != LiteratureMode.NONE
+
     async def literature_kit(
         self, query: str
     ) -> tuple[list[ToolSpec], dict[str, ToolExecutor], str]:

@@ -56,6 +56,12 @@ max_results = 5
 | `local_corpus` | Your own papers in `corpus_dir`, offline | none |
 | `none` | Nothing | none |
 
+`co-scientist run plan <goal-id> --no-literature` sets `none` for that run only, with no fallback and
+no DOI checks. Without literature, by either route, Generation, full and deep reviews and the
+evidence-strengthening evolution strategy use prompts that ask for the model's own knowledge
+instead of a search (their versions end in `_off`), nothing is cited, and reviews record no evidence
+strength.
+
 A model without built-in web search keeps scholarly sources only; `models check` notes that the web
 fallback is unavailable for it, and the run still starts. The event log records each step that
 fell back to web search.
