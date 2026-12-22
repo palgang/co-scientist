@@ -155,6 +155,12 @@ def top_hypotheses(ws: Workspace, run: Run, count: int) -> list[Hypothesis]:
     return ranked[:count]
 
 
+def system_hypotheses(ws: Workspace, run: Run, count: int) -> list[Hypothesis]:
+    """The run's leaders without the scientist's own, which are the same in every run."""
+    ranked = top_hypotheses(ws, run, sys.maxsize)
+    return [h for h in ranked if h.author == HypothesisAuthor.AGENT][:count]
+
+
 async def build(args: argparse.Namespace) -> int:
     ws = Workspace.open(args.workspace, args.config)
     rng = random.Random(args.seed)
@@ -247,14 +253,10 @@ def build_pairs(args: argparse.Namespace) -> int:
             return 1
         for number, (on, off) in enumerate(pairs, start=1):
             goal = ws.memory.get(ResearchGoal, on.config.goal_id)
-            leaders = [
-                [
-                    h
-                    for h in top_hypotheses(ws, run, sys.maxsize)
-                    if h.author == HypothesisAuthor.AGENT
-                ][: args.top]
-                for run in (on, off)
-            ]
+            leaders = [system_hypotheses(ws, run, args.top) for run in (on, off)]
+            used = min(len(found) for found in leaders)
+            if used < args.top:
+                print(f"{on.id} and {off.id}: only {used} of {args.top} ranks could be paired")
             for rank, (with_search, without) in enumerate(zip(*leaders, strict=False), start=1):
                 sides = [("search_on", with_search), ("search_off", without)]
                 rng.shuffle(sides)

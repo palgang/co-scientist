@@ -71,7 +71,36 @@ source references, and that the key alone holds the assignment.
    stopped on their budget, or whose search-on run cited no source, **When** packets are requested,
    **Then** nothing is written and every reason is listed.
 
+### User Story 3 - Automated comparison of repeated runs (Priority: P1)
+
+An evaluator compares repeated search-on and search-off runs on the same goals without a human judge
+and learns whether search changes the hypotheses more than running the system again does.
+
+**Why this priority**: The project owner's reading of the question: if sources have no material
+effect, runs with and without them give very similar hypotheses.
+
+**Independent Test**: Compare stored runs whose hypotheses are known to be the same or different and
+check the similarities, the gap and the probability.
+
+**Acceptance Scenarios**:
+
+1. **Given** at least two completed runs with search on and two with it off per goal, **When** they
+   are compared, **Then** the report gives, per goal and overall, the similarity of runs with the
+   same setting, of runs with different settings, the gap between them, and how likely a gap at
+   least that large is by chance.
+2. **Given** no judging model is named, **When** runs are compared, **Then** only wording is
+   compared and no model is called.
+3. **Given** a judging model, **When** ideas are compared, **Then** the model is not told which runs
+   searched and sees no source references, and the report states what the judging cost.
+4. **Given** too few runs, or runs that are not comparable, **When** a comparison is requested,
+   **Then** no model is called, nothing is written and every reason is listed.
+
 ### Edge Cases
+
+- Runs of a goal have different numbers of ranked hypotheses: the same number is taken from each,
+  because a longer list makes a close match more likely.
+- The judging model leaves out a hypothesis or gives an invalid answer: the comparison stops with an
+  error rather than counting it as no overlap.
 
 - The configuration already has search off: the option changes nothing.
 - The configuration names a fallback or turns DOI checks on: with search off, neither is used.
@@ -105,6 +134,17 @@ source references, and that the key alone holds the assignment.
   on their budget, share goal, evaluation criteria, models and run settings, differ in literature
   search, and the search-on run has at least one cited source.
 
+- **FR-009**: The comparison MUST group runs by goal and literature setting, need at least two runs
+  of each setting per goal, and apply the checks of FR-008 to every search-on and search-off pair.
+- **FR-010**: It MUST use system-written ranked hypotheses only, equally many from each run of a goal,
+  with references removed as in FR-007.
+- **FR-011**: The similarity of two runs MUST be the average, over both directions, of each
+  hypothesis's closest match in the other run, on a scale of 0 to 100. Wording MUST be compared
+  without a model. Ideas MUST be compared only when a judging model is named.
+- **FR-012**: The probability MUST come from relabelling runs within each goal over every possible
+  relabelling, and the report MUST state the reading rules it applied and that a difference does
+  not show an improvement.
+
 ## Success Criteria *(mandatory)*
 
 ### Measurable Outcomes
@@ -113,6 +153,8 @@ source references, and that the key alone holds the assignment.
 - **SC-002**: A run with search on sends the same instructions as before this feature.
 - **SC-003**: No packet contains a source id, web address or DOI.
 - **SC-004**: Workspaces recorded before this feature open and resume with no manual step.
+
+- **SC-005**: Repeating a comparison without a judging model gives identical results.
 
 ## Assumptions
 

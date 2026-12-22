@@ -87,7 +87,7 @@ measurement and must be reported separately.
 
 ## Comparing runs with and without literature search
 
-A second comparison asks whether searching for sources improves the hypotheses. It is not SC-004:
+A second comparison asks what searching for sources does to the hypotheses. It is not SC-004:
 both sides come from the system, and only literature search differs. The switch covers generation,
 full and deep reviews and evidence-strengthening evolution together, so the result does not show
 which of them made the difference.
@@ -99,7 +99,27 @@ uv run co-scientist run plan <goal-id> --budget-cost 4 --max-iterations 1 --no-l
 uv run co-scientist run edit <search-off-run-id> --criterion "<criterion>" --criterion "<criterion>"
 uv run co-scientist run start <search-on-run-id> --seed 1
 uv run co-scientist run start <search-off-run-id> --seed 1
+```
 
+**Automated comparison.** Two runs with the same settings also differ by chance, so plan at least two
+runs with search and two without per goal, all with the same criteria and different `--seed` values
+within a setting, and compare them all:
+
+```bash
+uv run python scripts/compare_runs.py --workspace ./ws --out ./evaluation/sources-1 \
+  --run <on-1> --run <on-2> --run <off-1> --run <off-2> --judge <model-profile>
+```
+
+It reports how alike runs with the same setting are, how alike runs with different settings are, the
+gap between the two, and the probability of a gap at least that large by chance. `--judge` names the
+model that compares ideas and costs one call per ordered pair of runs; without it only wording is
+compared, at no cost. With two runs of each setting, one goal can never give a probability below
+1/3, and three goals are the fewest that can reach 0.05. A gap shows that sources change the
+hypotheses, not that they improve them.
+
+**Blinded comparison by people.** This asks which side is better:
+
+```bash
 uv run python scripts/evaluation_materials.py \
   --workspace ./ws --out ./evaluation/sources-1 \
   --pair <search-on-run-id> <search-off-run-id> --top 3 --seed 1

@@ -24,6 +24,7 @@ from co_scientist.models.telemetry import AgentTask, SourceRecord
 from co_scientist.providers.base import Message, ModelResponse, ToolSpec
 from co_scientist.providers.fake import FakeModelProvider
 from co_scientist.providers.registry import LiteratureMode, ProviderRegistry, plan_agents
+from co_scientist.steering import request_pause
 from co_scientist.supervisor.supervisor import Supervisor
 from tests.contract.test_cli_us1 import fake_providers, invoke, parse
 from tests.contract.test_credible_sources import HYPOTHESES, StubLiterature, make_ctx
@@ -214,3 +215,37 @@ async def test_a_search_off_run_makes_no_literature_request(memory: SQLiteMemory
     assert all(r.evidence_strength is None and not r.source_ids for r in reviews)
     prompts = "\n".join(system.lower() for _, system in scientist.prompts)
     assert "searching for evidence" not in prompts and "search for prior work" not in prompts
+
+
+async def test_a_paused_search_off_run_resumes_with_search_off(memory: SQLiteMemory) -> None:
+    app = builtin_config()
+    app.literature = app.literature.off()
+    scientist = ScriptedScientist()
+    offered: set[str] = set()
+    calls_before_pause = 3
+
+    def respond(system: str, messages: list[Message], tools: list[ToolSpec]) -> ModelResponse:
+        offered.update(t.name for t in tools)
+        if len(scientist.calls) == calls_before_pause:
+            request_pause(memory, run.id)
+        reply = scientist.reply(system, [t.name for t in tools], [], "")
+        return ModelResponse(text=reply.text, model="m")
+
+    def supervisor() -> Supervisor:
+        registry = ProviderRegistry(
+            app.profiles, lambda profile: FakeModelProvider(profile, responder=respond)
+        )
+        return Supervisor(memory, registry, seed=1)
+
+    goal = ResearchGoal(text="Explain X", safety_verdict=SafetyVerdict.ALLOWED)
+    memory.put(goal)
+    run = await supervisor().plan_run(
+        goal, app, Budget(max_iterations=1), hypotheses_per_iteration=4
+    )
+    paused = await supervisor().execute(run.id)
+    assert paused.status == RunStatus.PAUSED
+    done = await supervisor().execute(run.id)
+    assert done.status == RunStatus.COMPLETED
+    assert done.config.literature_source.source == LiteratureSourceKind.NONE
+    assert offered == set()
+    assert memory.list(SourceRecord, run_id=run.id) == []

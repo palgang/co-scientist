@@ -129,10 +129,12 @@ def test_pairs_are_matched_by_rank_and_blinded(
     goal: ResearchGoal,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     on, off = add_run(ws, goal, True), add_run(ws, goal, False, count=2)
     out = tmp_path / "round"
     assert build(script, monkeypatch, out, "--pair", on.id, off.id, "--seed", "3") == 0
+    assert "only 2 of 3 ranks could be paired" in capsys.readouterr().out
     key = json.loads((out / "key.json").read_text())
     assert [entry["rank"] for entry in key] == [1, 2]
     for entry in key:

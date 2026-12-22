@@ -7,7 +7,8 @@
 `run plan --no-literature` stores the existing `none` literature source in the run's configuration,
 so planning, resuming and tool selection need no new state. Agents that would search choose a
 search-off prompt when their plan has no literature; the search-on prompts are not edited.
-`evaluation_materials.py` gains `--pair` for a blinded comparison of two runs.
+`evaluation_materials.py` gains `--pair` for a blinded comparison of two runs, and
+`compare_runs.py` compares repeated runs automatically.
 
 ## Technical Context
 
@@ -49,6 +50,9 @@ is off, which does not touch the safety screen.
   Reflection then uses the review schema without `evidence_strength`; Evolution uses a search-off
   instruction for its grounding strategy.
 - `scripts/evaluation_materials.py`: `--pair`, checks and text cleaning.
+- `scripts/compare_runs.py`: reuses those checks and the cleaning, `TfidfSimilarity` for wording and
+  one structured call per ordered pair of runs for ideas (`prompts/run_overlap.md`). The probability
+  is exact: each goal's relabelled gaps are enumerated and combined across goals.
 
 **Alternatives rejected**: editing the shared prompts with a conditional section (changes the
 search-on prompt versions, against FR-006); a separate switch per agent (not needed for the question,

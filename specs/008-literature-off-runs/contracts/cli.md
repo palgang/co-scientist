@@ -18,6 +18,21 @@ call. `--top` and `--seed` work as with `--run`. In `key.json` each entry has `p
 
 If any pair fails the checks in FR-008, the script prints every reason, writes nothing and exits 1.
 
+When a pair has fewer than `--top` ranks, the script says how many it used.
+
+## `scripts/compare_runs.py --run RUN ... --out DIR`
+
+| Option | Meaning |
+|---|---|
+| `--run RUN` | A completed run; repeat for every run. Goal and setting are read from the run |
+| `--judge PROFILE` | Model profile that compares ideas. Without it only wording is compared, at no cost |
+| `--top N` | Most hypotheses taken per run (default 10) |
+| `--material N` | Gap, in points, that counts as material (default 10) |
+
+Writes `comparison.json` and `comparison.md`. A gap is the mean similarity of same-setting runs minus
+that of different-setting runs, averaged over goals. Refusals print every reason, write nothing and
+exit 1; so does a judging failure.
+
 ## Prompts
 
 | Prompt | Search on | Search off |
@@ -28,3 +43,5 @@ If any pair fails the checks in FR-008, the script prints every reason, writes n
 | Deep review | `reflection_deep@2` | `reflection_deep_off@1` |
 | Evolution, grounding | `evolution_improve@2` | `evolution_improve_off@1` |
 | Evolution, other strategies | unchanged | unchanged |
+
+`run_overlap@1` is used only by `scripts/compare_runs.py`.
