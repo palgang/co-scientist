@@ -47,6 +47,11 @@ one iteration cannot finish inside it. `run start` resumes a run that was paused
 without repeating finished work, and `--seed` fixes the match pairing when you want a run to be
 reproducible.
 
+A run that stopped on its cost limit continues with a higher one: `run start <run-id>
+--budget-cost 10` sets the new total (not an amount to add), and `status` lists every raise.
+Starting such a run without a new limit is refused, where it used to stop again at once. Only the
+cost limit can be raised. In the web UI, **Resume** asks for the new limit.
+
 `run plan --model AGENT=PROFILE` and `--default-model PROFILE` choose models for one run. The
 safety screen cannot be changed this way: `--model safety=...` is refused (it used to be accepted),
 and `--default-model` leaves the safety model as configured.

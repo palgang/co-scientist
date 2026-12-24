@@ -17,7 +17,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from co_scientist import export, model_choice, steering, views
+from co_scientist import budget_raise, export, model_choice, steering, views
 from co_scientist.config import AppConfig, ConfigError, apply_overrides
 from co_scientist.literature.credibility import source_facts
 from co_scientist.memory.store import NotFoundError
@@ -27,7 +27,7 @@ from co_scientist.models.goal import Attachment, ResearchGoal, SafetyVerdict
 from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus, ScientistMark
 from co_scientist.models.model_config import ModelKind, ModelSettings
 from co_scientist.models.review import ReviewVerdict
-from co_scientist.models.run import Budget, LiteratureSourceKind, Run, RunStatus
+from co_scientist.models.run import Budget, BudgetRaise, LiteratureSourceKind, Run, RunStatus
 from co_scientist.models.telemetry import AgentTask, ModelCallRecord, SourceRecord, TaskStatus
 from co_scientist.providers.base import Message, ProviderError
 from co_scientist.providers.region_policy import RegionPolicyError, classify, policy_problems
@@ -510,14 +510,46 @@ def run_edit(
     _print_run(run)
 
 
+def _apply_cost_limit(ws: Workspace, run_id: str, new_limit: float | None) -> None:
+    """Check and record the cost limit a run is resumed with, by the team API's rule (specs/010)."""
+    with ws.memory.transaction():
+        try:
+            run = ws.memory.get(Run, run_id)
+        except NotFoundError as exc:
+            fail(str(exc))
+        current = run.config.budget.max_cost_usd
+        try:
+            budget_raise.check(run, current, new_limit)
+        except budget_raise.CostLimitError as exc:
+            hint = ""
+            if exc.code == "cost_limit_required":
+                hint = " (--budget-cost USD, the new total)"
+            elif run.status == RunStatus.DRAFT:
+                hint = "; change a draft with `co-scientist run edit --budget-cost`"
+            fail(f"{exc}{hint}", EXIT_BUDGET)
+        if current is None or new_limit is None:
+            return
+        raised = BudgetRaise(run_id=run.id, previous_usd=current, new_usd=new_limit, by="scientist")
+        run.config.budget = run.config.budget.model_copy(update={"max_cost_usd": new_limit})
+        # No longer stopped on its limit: if this process ends first, a plain start continues it.
+        run.stop_reason = None
+        ws.memory.put(raised)
+        ws.memory.put(run)
+
+
 @run_app.command("start")
 def run_start(
     run_id: str,
     follow: Annotated[bool, typer.Option(help="Print progress as the run executes.")] = False,
     seed: Annotated[int | None, typer.Option(help="Random seed for match pairing.")] = None,
+    budget_cost: Annotated[
+        float | None,
+        typer.Option(help="New total cost limit in USD, for a run that stopped on its limit."),
+    ] = None,
 ) -> None:
     """Start or resume a run."""
     ws = open_workspace()
+    _apply_cost_limit(ws, run_id, budget_cost)
 
     def on_event(message: str) -> None:
         if follow and not state.json_output:
@@ -597,6 +629,11 @@ def status_cmd(
     for line in budget:
         budget_table.add_row(line["limit"], line["used"], line["left"])
     console.print(budget_table)
+    for r in ws.memory.list(BudgetRaise, run_id=run.id):
+        console.print(
+            f"  cost limit raised from {r.previous_usd:.2f} to {r.new_usd:.2f} USD by {r.by}, "
+            f"{r.created_at:%Y-%m-%d %H:%M} UTC"
+        )
 
     if leaders:
         board = Table("rank", "elo", "matches", "title")

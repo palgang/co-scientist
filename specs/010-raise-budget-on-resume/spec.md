@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-24
 
-**Status**: Draft
+**Status**: Implemented, pending acceptance
 
 **Input**: GitHub issue #57, "Feature: resume run with additional budget", with the author's answers to its open questions: only the cost limit can be extended; the scientist enters a new absolute limit, not an increment; there is no upper bound or admin override; the final overview and meta-review reserve applies again after each extension.
 

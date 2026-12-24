@@ -68,7 +68,7 @@ export function createApi(fetchImpl = globalThis.fetch.bind(globalThis), base = 
     overview: (id) => request('GET', `/api/runs/${enc(id)}/overview`),
     steer: (id, action, payload) => request('POST', `/api/runs/${enc(id)}/steer`, { action, payload }),
     pause: (id) => request('POST', `/api/runs/${enc(id)}/pause`),
-    resume: (id) => request('POST', `/api/runs/${enc(id)}/resume`),
+    resume: (id, body) => request('POST', `/api/runs/${enc(id)}/resume`, body),
     remove: (id) => request('DELETE', `/api/runs/${enc(id)}`),
   };
 }

@@ -44,7 +44,7 @@ from co_scientist.models.base import utcnow
 from co_scientist.models.goal import ResearchGoal, SafetyVerdict
 from co_scientist.models.hypothesis import ScientistMark
 from co_scientist.models.review import ReviewVerdict
-from co_scientist.models.run import Budget, Run, RunStatus, StopReason
+from co_scientist.models.run import Budget, BudgetRaise, Run, RunStatus, StopReason
 from co_scientist.models.telemetry import ModelCallRecord
 from co_scientist.providers.registry import ProviderRegistry
 from co_scientist.supervisor.supervisor import Supervisor
@@ -202,6 +202,7 @@ class Worker:
                 if planned is None:
                     return self.team.get_run(seg.meta.id)
             self._apply_inbox(seg)
+            self._copy_raises(seg)
             cap_limited = self._apply_cap(seg, settings.monthly_cap_usd)
             seg.meta = self.team.update_run(seg.meta.id, _starting)
             ticker = asyncio.create_task(self._tick(seg, deadline, settings.monthly_cap_usd))
@@ -279,6 +280,13 @@ class Worker:
         seg.meta = self.team.update_run(meta.id, planned)
         self._save(seg)
         return run
+
+    def _copy_raises(self, seg: _Segment) -> None:
+        """Record in the workspace the cost limit raises made since the last segment (specs/010).
+        The limit itself is in the run's budget, which `_apply_cap` applies."""
+        for raised in seg.meta.budget_raises:
+            if seg.memory.find(BudgetRaise, raised.id) is None:
+                seg.memory.put(raised.model_copy())
 
     def _apply_cap(self, seg: _Segment, cap: float) -> bool:
         """Lower the run's cost limit to what the team has left this month (research R5)."""

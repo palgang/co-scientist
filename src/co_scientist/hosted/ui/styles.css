@@ -26,6 +26,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .actions { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; margin: .5rem 0 1rem; }
 button, .button { font: inherit; padding: .35rem .8rem; border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: .3rem; cursor: pointer; text-decoration: none; display: inline-block; }
 button.danger { background: var(--bad); border-color: var(--bad); }
+details.resume > summary { width: max-content; padding: .35rem .8rem; border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: .3rem; cursor: pointer; }
 form { display: grid; gap: .35rem; max-width: 46rem; margin: .5rem 0 1rem; }
 .field { display: grid; gap: .2rem; margin-bottom: .5rem; }
 label { font-weight: 600; } small { color: var(--muted); }

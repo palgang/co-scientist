@@ -129,7 +129,7 @@ def test_creating_a_run_queues_it_with_the_default_budget_and_starts_a_worker(en
     listed = env.call("GET", "/api/runs").json()
     assert [m["id"] for m in listed] == [mine["id"], meta["id"]]
     detail = env.call("GET", f"/api/runs/{meta['id']}").json()
-    assert detail == {"meta": meta, "status": None}
+    assert detail == {"meta": meta, "status": None, "cost_raise": None}
     overview = env.call("GET", f"/api/runs/{meta['id']}/overview").json()
     assert overview == {"overview": None, "feedback": None}
 

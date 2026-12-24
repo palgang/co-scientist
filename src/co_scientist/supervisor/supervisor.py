@@ -34,6 +34,7 @@ from co_scientist.models.model_config import ModelKind, ModelSettings, Similarit
 from co_scientist.models.review import Review, ReviewKind, ReviewVerdict
 from co_scientist.models.run import (
     Budget,
+    BudgetRaise,
     LiteratureSettings,
     LiteratureSourceKind,
     Run,
@@ -992,14 +993,32 @@ class Supervisor:
             self.memory.put(state.run)
         self.on_event(f"run {status.value}: {message}")
 
+    def _summarized(self, state: _RunState, kind: str) -> bool:
+        """Whether this iteration's closing summary of this kind is written and up to date.
+
+        A run whose cost limit was raised can stop twice in one iteration. Its summary is then
+        out of date once there are results from after the raise (specs/010 FR-011).
+        """
+        run = state.run
+        written = [
+            m.created_at
+            for m in self.memory.list(MetaReview, run_id=run.id)
+            if m.kind == kind and m.iteration == run.iteration
+        ]
+        raises = self.memory.list(BudgetRaise, run_id=run.id)
+        if not written or not raises or max(written) >= raises[-1].created_at:
+            return bool(written)
+        results = [
+            *self.memory.list(Review, run_id=run.id),
+            *self.memory.list(TournamentMatch, run_id=run.id),
+        ]
+        return not any(r.created_at > raises[-1].created_at for r in results)
+
     async def _write_final_feedback(self, state: _RunState) -> None:
         """Feedback for an iteration the budget cut short, from the reviews and matches it
         already has (FR-011, FR-014). Idempotent: skipped once that iteration has feedback."""
         iteration = state.run.iteration
-        if any(
-            m.kind == FEEDBACK and m.iteration == iteration
-            for m in self.memory.list(MetaReview, run_id=state.run.id)
-        ):
+        if self._summarized(state, FEEDBACK):
             return
         has_results = any(
             r.iteration == iteration for r in self.memory.list(Review, run_id=state.run.id)
@@ -1050,10 +1069,7 @@ class Supervisor:
         that cannot fit, a plain overview is written without a model call."""
         if not self._pool(state):
             return
-        if any(
-            m.kind == OVERVIEW and m.iteration == state.run.iteration
-            for m in self.memory.list(MetaReview, run_id=state.run.id)
-        ):
+        if self._summarized(state, OVERVIEW):
             return
         result, stale = await self._run_final(state, OVERVIEW)
         if stale:

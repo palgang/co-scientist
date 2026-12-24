@@ -11,7 +11,7 @@ from co_scientist.hosted.records import (
     SteeringRequest,
     TeamSettings,
 )
-from co_scientist.models.run import Budget
+from co_scientist.models.run import Budget, BudgetRaise
 
 
 def test_team_settings_defaults() -> None:
@@ -68,3 +68,17 @@ def test_model_choices_round_trip_and_older_records_load() -> None:
     assert TeamSettings.model_validate({"admins": []}).allowed_models == []
     listed = TeamSettings(allowed_models=["pro", "flash", "pro"])
     assert listed.allowed_models == ["flash", "pro"]
+
+
+def test_budget_raises_round_trip_and_older_records_load() -> None:
+    """specs/010 FR-008, FR-014."""
+    meta = RunMeta(
+        owner="a@x.eu",
+        goal_text="Why?",
+        budget=Budget(max_cost_usd=10.0),
+        budget_raises=[BudgetRaise(run_id="run_1", previous_usd=5.0, new_usd=10.0, by="a@x.eu")],
+    )
+    assert RunMeta.model_validate_json(meta.model_dump_json()) == meta
+    old = meta.model_dump(mode="json")
+    del old["budget_raises"]
+    assert RunMeta.model_validate(old).budget_raises == []
