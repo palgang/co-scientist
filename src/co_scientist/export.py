@@ -156,13 +156,24 @@ def visible_meta_reviews(
     return metas
 
 
-def to_json(data: RunExport) -> str:
+# How a profile reaches its model: never sent to a browser (specs/009 FR-017).
+CONNECTION_KEYS = {"project_id", "base_url", "api_key_env"}
+
+
+def to_json(data: RunExport, hide_connections: bool = False) -> str:
+    """The export as JSON. The team API hides each profile's connection details."""
+
     def dump(records: list[Any]) -> list[Any]:
         return [r.model_dump(mode="json") for r in records]
 
+    run = data.run.model_dump(mode="json")
+    if hide_connections:
+        for profile in run["config"]["profiles"].values():
+            for key in CONNECTION_KEYS:
+                profile.pop(key, None)
     payload = {
         "notice": UNVERIFIED_NOTE,
-        "run": data.run.model_dump(mode="json"),
+        "run": run,
         # seed_hypotheses can hold a scientist's raw seed text, including one later
         # withheld; visible hypotheses are exported separately, so drop it (FR-021).
         "goal": {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from collections.abc import Callable, Coroutine
 from enum import StrEnum
@@ -16,7 +17,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from co_scientist import export, steering, views
+from co_scientist import export, model_choice, steering, views
 from co_scientist.config import AppConfig, ConfigError, apply_overrides
 from co_scientist.literature.credibility import source_facts
 from co_scientist.memory.store import NotFoundError
@@ -407,6 +408,44 @@ def _print_run(run: Run) -> None:
     console.print(f"  usage: {usage.tokens} tokens, {cost}, {usage.elapsed_s:.0f}s")
 
 
+def _deployment_allow_list() -> list[str] | None:
+    """The connected deployment's allowed models, or None for a standalone CLI (specs/009)."""
+    if not os.environ.get("CO_SCIENTIST_HOSTED_STORE"):
+        return None
+    try:
+        from co_scientist.hosted.runtime import team_from_env
+
+        return team_from_env().settings().allowed_models
+    except Exception as exc:  # any failure refuses the choice rather than skipping the list
+        fail(f"cannot read the deployment's allowed models: {type(exc).__name__}: {exc}")
+
+
+def _with_chosen_models(
+    config: AppConfig, overrides: list[str], default_model: str | None
+) -> AppConfig:
+    """`--model` and `--default-model`, under the same rules as the web API (specs/009 FR-005)."""
+    chosen: dict[str, str] = {}
+    for item in overrides:
+        agent, sep, profile = item.partition("=")
+        if not sep:
+            fail(f"--model expects AGENT=PROFILE, got {item!r}")
+        chosen[agent.strip()] = profile.strip()
+    if default_model is not None:
+        # A choice for every agent it changes: those with no model of their own.
+        for name in model_choice.ASSIGNABLE:
+            if name not in config.agent_models:
+                chosen.setdefault(name.value, default_model)
+    if chosen:
+        problems = model_choice.check(config, chosen, _deployment_allow_list())
+        if problems:
+            capability = all(p.capability for p in problems)
+            fail("; ".join(map(str, problems)), EXIT_CAPABILITY if capability else EXIT_USER)
+    try:
+        return apply_overrides(config, overrides, default_model)
+    except ConfigError as exc:
+        fail(str(exc))
+
+
 @run_app.command("plan")
 def run_plan(
     goal_id: str,
@@ -424,10 +463,7 @@ def run_plan(
     """Draft a run configuration for review."""
     ws = open_workspace()
     budget = _budget(budget_time, budget_tokens, budget_cost, max_iterations)
-    try:
-        config = apply_overrides(ws.config, model, default_model)
-    except ConfigError as exc:
-        fail(str(exc))
+    config = _with_chosen_models(ws.config, model or [], default_model)
 
     async def plan() -> Run:
         goal = ws.memory.get(ResearchGoal, goal_id)
@@ -856,7 +892,7 @@ def hosted_serve(
     except ImportError:
         fail("the team API needs the `hosted` extra: uv sync --extra hosted")
     try:
-        api = app_from_env(extra_args=_hosted_config_args())
+        api = app_from_env(extra_args=_hosted_config_args(), config_path=state.config_path)
     except (ConfigError, ValueError) as exc:
         fail(str(exc))
     uvicorn.run(api, host=host, port=port, log_level="info", proxy_headers=True)  # pragma: no cover
@@ -870,7 +906,6 @@ def hosted_worker(
 ) -> None:
     """Work on one hosted run for one segment, then exit (a Cloud Run job execution)."""
     import logging
-    import os
 
     from co_scientist.hosted import runtime
     from co_scientist.hosted.launcher import RUN_ID_ENV

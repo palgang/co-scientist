@@ -288,6 +288,11 @@ def apply_overrides(
     """CLI `--model AGENT=PROFILE` and `--default-model PROFILE` for a single run."""
     updated = config.model_copy(deep=True)
     if default_model is not None:
+        # The safety screen keeps the configured model whatever a run asks for (specs/009 FR-012).
+        updated.agent_models.setdefault(
+            AgentName.SAFETY,
+            AgentModelAssignment(agent=AgentName.SAFETY, model=config.model_for(AgentName.SAFETY)),
+        )
         updated.default_model = default_model
     for item in model_overrides or []:
         if "=" not in item:
@@ -297,6 +302,11 @@ def apply_overrides(
             agent = AgentName(agent_key)
         except ValueError as exc:
             raise ConfigError(f"--model: unknown agent {agent_key!r}") from exc
+        if agent == AgentName.SAFETY:
+            raise ConfigError(
+                "--model: safety: the safety screen always uses the deployment's model and "
+                "cannot be changed"
+            )
         current = updated.agent_models.get(agent)
         settings = current.settings if current else ModelSettings()
         updated.agent_models[agent] = AgentModelAssignment(

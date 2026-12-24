@@ -51,6 +51,10 @@ def spend_key(run_id: str, month: str) -> str:
     return f"runs/{run_id}/spend/{month}.json"
 
 
+def _settings_of(data: bytes) -> TeamSettings:
+    return TeamSettings.model_validate_json(data)
+
+
 class Team:
     def __init__(self, store: BlobStore, seed_admins: list[str] | None = None) -> None:
         self.store = store
@@ -61,7 +65,7 @@ class Team:
         blob = self.store.get(SETTINGS_KEY)
         if blob is None:
             return TeamSettings(admins=self.seed_admins)
-        return TeamSettings.model_validate_json(blob.data)
+        return _settings_of(blob.data)
 
     def save_settings(self, settings: TeamSettings, actor: str) -> TeamSettings:
         before = self.settings().model_dump(mode="json")
@@ -71,6 +75,27 @@ class Team:
         changes = {k: [before.get(k), v] for k, v in after.items() if before.get(k) != v}
         self.audit(actor, "settings.update", SETTINGS_KEY, changes)
         return settings
+
+    def set_allowed_models(self, names: list[str], actor: str) -> TeamSettings:
+        """Change only the allow-list, keeping any other setting saved at the same time."""
+        for _ in range(20):
+            blob = self.store.get(SETTINGS_KEY)
+            settings = self.settings() if blob is None else _settings_of(blob.data)
+            before = settings.allowed_models
+            settings = TeamSettings(**{**settings.model_dump(), "allowed_models": names})
+            try:
+                self.store.put(
+                    SETTINGS_KEY,
+                    settings.model_dump_json(indent=2).encode(),
+                    blob.generation if blob else 0,
+                )
+            except PreconditionFailed:
+                continue
+            if settings.allowed_models != before:
+                changes = {"allowed_models": [before, settings.allowed_models]}
+                self.audit(actor, "settings.update", SETTINGS_KEY, changes)
+            return settings
+        raise RuntimeError("team settings kept changing; giving up")
 
     def audit(self, actor: str, action: str, target: str, changes: dict | None = None) -> None:  # type: ignore[type-arg]
         entry = AuditEntry(actor=actor, action=action, target=target, changes=changes or {})

@@ -7,6 +7,7 @@ from co_scientist.hosted.records import (
     HostedState,
     MonthSpend,
     RunMeta,
+    RunModels,
     SteeringRequest,
     TeamSettings,
 )
@@ -48,3 +49,22 @@ def test_month_spend_adds() -> None:
     total = MonthSpend(month="2026-12", cost_usd=1.5, unpriced_calls=2, tokens=10)
     total.add(MonthSpend(month="2026-12", cost_usd=0.5, unpriced_calls=1, tokens=5))
     assert (total.cost_usd, total.unpriced_calls, total.tokens) == (2.0, 3, 15)
+
+
+def test_model_choices_round_trip_and_older_records_load() -> None:
+    """specs/009 FR-006, FR-018."""
+    meta = RunMeta(
+        owner="a@x.eu",
+        goal_text="Why?",
+        budget=Budget(max_iterations=1),
+        models=RunModels(
+            chosen={"generation": "flash"}, default_model="opus", defaults={"generation": "opus"}
+        ),
+    )
+    assert RunMeta.model_validate_json(meta.model_dump_json()) == meta
+    old = meta.model_dump(mode="json")
+    del old["models"]
+    assert RunMeta.model_validate(old).models is None
+    assert TeamSettings.model_validate({"admins": []}).allowed_models == []
+    listed = TeamSettings(allowed_models=["pro", "flash", "pro"])
+    assert listed.allowed_models == ["flash", "pro"]

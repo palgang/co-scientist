@@ -101,7 +101,9 @@ def deployment_config(team: Team, path: Path | None) -> AppConfig:
 
 
 def app_from_env(
-    env: Mapping[str, str] | None = None, extra_args: list[str] | None = None
+    env: Mapping[str, str] | None = None,
+    extra_args: list[str] | None = None,
+    config_path: Path | None = None,
 ) -> FastAPI:
     from co_scientist.hosted.api import create_app
     from co_scientist.hosted.snapshot import SnapshotCache
@@ -109,4 +111,11 @@ def app_from_env(
     team = team_from_env(env)
     identity = identity_from_env(team, env)
     cache = SnapshotCache(team.store, workdir_from_env(env) / "api")
-    return create_app(team, launcher_from_env(env, extra_args), identity, cache)
+    # Read on each use, so a configuration deployed later is the one choices are checked against.
+    return create_app(
+        team,
+        launcher_from_env(env, extra_args),
+        identity,
+        cache,
+        lambda: deployment_config(team, config_path),
+    )
