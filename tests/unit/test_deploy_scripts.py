@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 GCP = Path(__file__).parents[2] / "deploy" / "gcp"
-SCRIPTS = ["env.sh", "deploy.sh", "team.sh", "teardown.sh"]
+SCRIPTS = ["env.sh", "deploy.sh", "team.sh", "teardown.sh", "rollout.sh", "github.sh"]
 
 # What deploy.sh creates, the command that creates it, and the command that removes it.
 RESOURCES = {
@@ -34,7 +34,7 @@ def test_scripts_parse(name: str) -> None:
     subprocess.run([bash, "-n", str(GCP / name)], check=True)  # noqa: S603 - fixed argv
 
 
-@pytest.mark.parametrize("name", ["deploy.sh", "team.sh", "teardown.sh"])
+@pytest.mark.parametrize("name", [name for name in SCRIPTS if name != "env.sh"])
 def test_scripts_are_strict_and_share_the_names(name: str) -> None:
     body = (GCP / name).read_text()
     assert "set -euo pipefail" in body
@@ -68,3 +68,10 @@ def test_no_keys_or_secrets_are_created() -> None:
 def test_teardown_keeps_data_unless_asked() -> None:
     teardown = (GCP / "teardown.sh").read_text()
     assert re.search(r"if \$DELETE_DATA; then\s+[^\n]*\n\s+quietly gc storage rm", teardown)
+
+
+def test_teardown_removes_the_github_access() -> None:
+    setup, teardown = text("github.sh"), text("teardown.sh")
+    assert "workload-identity-pools create" in setup
+    assert 'workload-identity-pools delete "$POOL"' in teardown
+    assert "$DEPLOYER_SA" in setup and "$DEPLOYER_SA" in teardown

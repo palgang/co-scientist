@@ -1,0 +1,90 @@
+name: Release
+
+# Bundles everything merged to main since the last release: tags the current commit, publishes a
+# GitHub Release whose notes list the merged pull requests, and deploys it to Google Cloud.
+# Started by hand (Actions > Release > Run workflow). See docs/development.md, "Releases".
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to raise (the first release is always v0.1.0)
+        type: choice
+        options: [patch, minor, major]
+        default: minor
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the tag and publish the release
+      checks: read # confirm that the commit passed the required checks
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
+    steps:
+      # Before anything is tagged: a release that cannot be deployed would only be confusing.
+      - name: Check the branch and the deployment settings
+        env:
+          PROJECT: ${{ vars.GCP_PROJECT }}
+          PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Releases are cut from main only."; exit 1
+          fi
+          if [[ -z "$PROJECT" || -z "$PROVIDER" ]]; then
+            echo "::error::Deployment is not set up. See docs/development.md, 'Releases'."; exit 1
+          fi
+
+      - name: Check out the repository with its tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the checks to have passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for name in check gitleaks; do
+            result="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=$name" \
+              --jq '[.check_runs[] | select(.app.slug == "github-actions")][0].conclusion')"
+            if [[ "$result" != success ]]; then
+              echo "::error::$name has not passed on $GITHUB_SHA (${result:-not finished})."; exit 1
+            fi
+          done
+
+      - name: Tag and publish the release
+        id: publish
+        env:
+          BUMP: ${{ inputs.bump }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          versions="$(git tag --list 'v*' | python3 scripts/next_release.py "$BUMP")"
+          { read -r tag; read -r previous || true; } <<< "$versions"
+          args=(--target "$GITHUB_SHA" --title "$tag" --generate-notes)
+          if [[ -n "$previous" ]]; then
+            if [[ "$(git rev-list --count "$previous..$GITHUB_SHA")" == 0 ]]; then
+              echo "::error::Nothing has been merged since $previous."; exit 1
+            fi
+            args+=(--notes-start-tag "$previous")
+          fi
+          url="$(gh release create "$tag" "${args[@]}")"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Published [$tag]($url)." >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: release
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}

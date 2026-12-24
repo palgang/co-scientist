@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Remove everything deploy.sh created. The data bucket (runs, settings, audit) is kept unless
+# Remove everything deploy.sh and github.sh created. The data bucket (runs, settings, audit) is kept unless
 # --delete-data is given. APIs stay enabled. Usage:
 #   PROJECT=my-project [REGION=europe-west4] deploy/gcp/teardown.sh [--delete-data]
 set -euo pipefail
@@ -22,8 +22,10 @@ quietly gc projects remove-iam-policy-binding "$PROJECT" --condition None \
   --member "serviceAccount:$BUILD_SA" --role roles/logging.logWriter
 echo "==> Build source uploads"
 quietly gc storage rm --recursive "gs://$BUILD_SOURCE_BUCKET/source"
+echo "==> GitHub Actions access"
+quietly gc iam workload-identity-pools delete "$POOL" --location global
 echo "==> Service accounts"
-for sa in "$API_SA" "$WORKER_SA" "$BUILD_SA"; do quietly gc iam service-accounts delete "$sa"; done
+for sa in "$API_SA" "$WORKER_SA" "$BUILD_SA" "$DEPLOYER_SA"; do quietly gc iam service-accounts delete "$sa"; done
 if $DELETE_DATA; then
   echo "==> Bucket gs://$BUCKET and all run data"
   quietly gc storage rm --recursive "gs://$BUCKET"

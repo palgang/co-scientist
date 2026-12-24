@@ -37,6 +37,13 @@ service as the API (no extra resources). `deploy.sh` is idempotent: run it again
 `team/co-scientist.toml`; without it the built-in defaults apply. Team settings (default budget,
 monthly cap, concurrent runs, administrators) are changed by an administrator in the app.
 
+## Releases
+
+Once deployed, new versions are rolled out as releases from GitHub Actions, not by hand. Run
+[`github.sh`](github.sh) once to allow it; the setup, cutting a release and rolling back are in
+[docs/development.md](../../docs/development.md#releases). `deploy.sh` stays the way to change
+settings and the deployment itself.
+
 ## What it creates
 
 All names are in [`env.sh`](env.sh).
@@ -50,6 +57,8 @@ All names are in [`env.sh`](env.sh).
 | Service account | `co-scientist-api` | bucket objects; starts worker executions |
 | Service account | `co-scientist-worker` | bucket objects; `roles/aiplatform.user`; continues its own runs |
 | Service account | `co-scientist-build` | builds the image: reads Cloud Build source uploads, pushes to the repository, writes build logs |
+| Service account | `co-scientist-deployer` | `github.sh` only: pushes release images, updates the service and the job |
+| Workload identity pool | `co-scientist-github` | `github.sh` only: lets the repository's deploy job act as the deployer, without a key |
 | IAM bindings | | IAP service agent may invoke the service; members have `roles/iap.httpsResourceAccessor` |
 
 No keys or secrets are created: every identity is a service account. Image sources are uploaded
@@ -77,7 +86,7 @@ gcloud org-policies set-policy /tmp/allow-members.yaml
 | Item | USD/month |
 |---|---|
 | Cloud Run service and job, idle | 0.00 |
-| Artifact Registry, one image (~0.4 GB; 0.5 GB free) | 0.00–0.05 |
+| Artifact Registry, one image (~0.4 GB; 0.5 GB free); each further release kept adds up to 0.04 | 0.00–0.05 |
 | Cloud Storage, < 1 GB of run data | ~0.02 |
 | IAP on Cloud Run, Cloud Logging within the free allotment | 0.00 |
 | **Total** | **< 0.10** |

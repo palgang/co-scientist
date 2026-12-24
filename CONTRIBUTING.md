@@ -192,6 +192,9 @@ Dependabot creates its own `dependabot/...` branches.
 - Changes to `.github/workflows/`, `.github/security/`, `.github/dependabot.yml`, `CODEOWNERS` or
   `scripts/security_report.py` request a review from the code owner.
 - Pull requests are merged by hand by a maintainer. Auto-merge is not used.
+- A merge does not deploy. Merged pull requests ship together in the next
+  [release](docs/development.md#releases), whose notes are built from their titles and labels, so
+  write the title for someone reading those notes.
 
 ## Security considerations
 
