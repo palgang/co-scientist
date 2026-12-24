@@ -9,7 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from co_scientist.models.base import new_id, utcnow
-from co_scientist.models.run import Budget
+from co_scientist.models.run import Budget, BudgetRaise
 
 SCHEMA_VERSION = 1
 
@@ -95,6 +95,7 @@ class RunMeta(HostedRecord):
     seed_hypotheses: list[str] = Field(default_factory=list)
     budget: Budget
     budget_source: Literal["member", "default"] = "default"
+    budget_raises: list[BudgetRaise] = Field(default_factory=list)  # oldest first (specs/010)
     # None for a run stored before specs/009: it uses the deployment's configuration.
     models: RunModels | None = None
     state: HostedState = HostedState.QUEUED

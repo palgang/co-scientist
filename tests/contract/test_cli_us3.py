@@ -224,6 +224,7 @@ def test_status_before_and_after_a_run(tmp_path: Path, fake_providers: None) -> 
     assert set(before) == {
         "run",
         "budget",
+        "budget_raises",
         "leaderboard",
         "hypotheses",
         "tasks",

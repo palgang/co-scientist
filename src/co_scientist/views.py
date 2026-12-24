@@ -13,7 +13,7 @@ from co_scientist.memory.store import ContextMemory
 from co_scientist.models.base import AgentName
 from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
 from co_scientist.models.review import Review
-from co_scientist.models.run import Run
+from co_scientist.models.run import BudgetRaise, Run
 from co_scientist.models.telemetry import AgentTask, ModelCallRecord, SourceRecord, TaskStatus
 from co_scientist.models.tournament import TournamentMatch
 
@@ -119,6 +119,15 @@ def status_payload(memory: ContextMemory, run: Run, top: int = 10) -> dict[str, 
             "status_message": run.status_message,
         },
         "budget": budget_view(run),
+        "budget_raises": [
+            {
+                "at": r.created_at.isoformat(),
+                "previous_usd": r.previous_usd,
+                "new_usd": r.new_usd,
+                "by": r.by,
+            }
+            for r in memory.list(BudgetRaise, run_id=run.id)
+        ],
         "leaderboard": [
             {
                 "rank": i + 1,

@@ -7,6 +7,7 @@ model call happens in a worker, behind the safety screen (FR-B05).
 
 import logging
 from collections.abc import Callable, Mapping
+from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -15,7 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from co_scientist import export, model_choice, views
+from co_scientist import budget_raise, export, model_choice, views
 from co_scientist.config import AppConfig, ConfigError, builtin_config
 from co_scientist.hosted.access import Action, Identity, allowed, role_of
 from co_scientist.hosted.identity import Unauthenticated
@@ -35,7 +36,7 @@ from co_scientist.hosted.team import RunNotFound, Team
 from co_scientist.memory.sqlite_store import SQLiteMemory
 from co_scientist.memory.store import NotFoundError
 from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
-from co_scientist.models.run import Budget, Run
+from co_scientist.models.run import Budget, BudgetRaise, Run
 from co_scientist.models.telemetry import SourceRecord
 from co_scientist.models.tournament import Cluster, TournamentMatch, current_clusters
 
@@ -59,6 +60,12 @@ class NewRun(BaseModel):
     seed_hypotheses: list[str] = Field(default_factory=list)
     budget: Budget | None = None
     models: dict[str, str] | None = None  # agent -> profile, for this run only (specs/009)
+
+
+class Resume(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    max_cost_usd: float | None = None  # the run's new total cost limit (specs/010)
 
 
 class AllowedModels(BaseModel):
@@ -152,6 +159,27 @@ def create_app(
             return memory, memory.get(Run, meta.run_id)
         except NotFoundError:
             return None
+
+    def cost_raise(who: Identity, meta: RunMeta, new_limit: float | None) -> BudgetRaise | None:
+        """The raise a resume asks for, checked by the rule the CLI uses (specs/010)."""
+        own = meta.budget.max_cost_usd
+        ws = workspace(meta) if meta.state == HostedState.STOPPED else None
+        if ws is None:
+            if new_limit is not None:
+                raise ApiError(
+                    409,
+                    "cost_limit_not_raisable",
+                    "the run did not stop on its own cost limit; a new cost limit cannot be given",
+                )
+            return None
+        try:
+            budget_raise.check(ws[1], own, new_limit)
+        except budget_raise.CostLimitError as exc:
+            status = 409 if exc.code == "cost_limit_not_raisable" else 422
+            raise ApiError(status, exc.code, str(exc)) from exc
+        if own is None or new_limit is None:
+            return None
+        return BudgetRaise(run_id=ws[1].id, previous_usd=own, new_usd=new_limit, by=who.email)
 
     def room_for_a_run(settings: TeamSettings) -> None:
         spend = team.month_spend()
@@ -346,7 +374,15 @@ def create_app(
             if status["run"]["status_message"]:
                 status["run"]["status_message"] = public_text(status["run"]["status_message"])
             status["non_eu_processing"] = public_routes(status["non_eu_processing"])
-        return {"meta": meta_json(meta), "status": status}
+        raisable = budget_raise.offer(ws[1], meta.budget.max_cost_usd) if ws else None
+        return {
+            "meta": meta_json(meta),
+            "status": status,
+            # A run resumed or paused since its worker stopped is no longer stopped on its limit.
+            "cost_raise": asdict(raisable)
+            if raisable and meta.state == HostedState.STOPPED
+            else None,
+        }
 
     @app.get("/api/runs/{run_id}/hypotheses")
     def list_hypotheses(
@@ -479,22 +515,30 @@ def create_app(
         return meta_json(meta)
 
     @app.post("/api/runs/{run_id}/resume", status_code=202)
-    def resume(who: Caller, run_id: str) -> dict[str, Any]:
+    def resume(who: Caller, run_id: str, body: Resume | None = None) -> dict[str, Any]:
         meta = find_run(run_id)
         may_change(who, meta)
         if meta.state not in (HostedState.PAUSED, HostedState.STOPPED):
             raise ApiError(409, "not_resumable", f"the run is {meta.state.value}")
+        raised = cost_raise(who, meta, body.max_cost_usd if body else None)
         room_for_a_run(team.settings())
+        was = meta
 
         def requeue(m: RunMeta) -> None:
+            if raised and (m.state != was.state or m.budget != was.budget):
+                raise ApiError(409, "not_resumable", "the run was resumed or changed meanwhile")
             if m.state in (HostedState.PAUSED, HostedState.STOPPED):
                 m.state, m.status_message = HostedState.QUEUED, "queued to resume"
                 m.consecutive_failures = 0
+                if raised:
+                    m.budget = m.budget.model_copy(update={"max_cost_usd": raised.new_usd})
+                    m.budget_raises.append(raised)
 
         meta = team.update_run(meta.id, requeue)
         if meta.state != HostedState.QUEUED:
             raise ApiError(409, "not_resumable", f"the run is {meta.state.value}")
-        team.audit(who.email, "run.resume", meta.id)
+        changes = {"max_cost_usd": [raised.previous_usd, raised.new_usd]} if raised else None
+        team.audit(who.email, "run.resume", meta.id, changes)
         launcher.launch(meta.id)
         return meta_json(meta)
 

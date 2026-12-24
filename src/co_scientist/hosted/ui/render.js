@@ -69,6 +69,11 @@ export function goalBody(f) {
   return body;
 }
 
+// No body when the field was left empty: the run then keeps its limit (specs/010).
+export function resumeBody(f) {
+  return num(f.max_cost_usd) === null ? undefined : { max_cost_usd: num(f.max_cost_usd) };
+}
+
 export function steerRequest(form, f) {
   if (form === 'add-hypothesis') {
     return {
@@ -365,6 +370,22 @@ function overviewSection(m, data, rows, refs) {
     f ? [h('h3', null, `Latest meta-review feedback (iteration ${f.iteration})`), h('p', { class: 'prose' }, sourceText(f.content, refs))] : null);
 }
 
+// Resuming a run that stopped on its cost limit (specs/010 contracts/ui.md).
+function resumeForm(offer, values) {
+  const typed = values.max_cost_usd;
+  return h('details', { class: 'resume', open: typed !== undefined || undefined }, h('summary', null, 'Resume'),
+    h('form', { 'data-form': 'resume' },
+      h('p', null, `This run has used ${usd(offer.used_usd)} of ${usd(offer.limit_usd)} USD.`),
+      h('label', { for: 'resume-cost' }, 'New cost limit (USD)'),
+      h('input', { id: 'resume-cost', name: 'max_cost_usd', type: 'number', min: '0', step: '0.01', required: offer.required || undefined, value: typed || undefined, 'aria-describedby': 'resume-cost-hint' }),
+      h('small', { id: 'resume-cost-hint' }, 'The new total, not an amount to add. The team\'s monthly cap still applies.',
+        offer.required ? null : ' Leave empty to resume with the current limit.'),
+      h('button', { type: 'submit' }, 'Resume run')));
+}
+
+const raiseLine = (x) => h('li', null,
+  `Cost limit raised from ${usd(x.previous_usd)} to ${usd(x.new_usd)} USD by ${x.by}, ${x.created_at.slice(0, 16).replace('T', ' ')} UTC`);
+
 export function runView({ me, detail, rows = [], sources = [], overview = null, page = 1, error = null, notice = null, values = {} }) {
   const m = detail.meta;
   const s = detail.status;
@@ -379,14 +400,16 @@ export function runView({ me, detail, rows = [], sources = [], overview = null, 
     notice ? h('p', { class: 'notice', role: 'status' }, notice) : null,
     h('div', { class: 'actions' },
       c.pause ? h('button', { type: 'button', 'data-action': 'pause' }, 'Pause') : null,
-      c.resume ? h('button', { type: 'button', 'data-action': 'resume' }, 'Resume') : null,
+      c.resume && !detail.cost_raise ? h('button', { type: 'button', 'data-action': 'resume' }, 'Resume') : null,
       c.remove ? h('button', { type: 'button', 'data-action': 'remove', class: 'danger' }, 'Delete run') : null,
       s ? h('span', { 'data-action': 'export', class: 'export' }, 'Export: ',
         h('a', { href: `/api/runs/${encodeURIComponent(m.id)}/export?format=md`, download: '' }, 'Markdown'), ' ',
         h('a', { href: `/api/runs/${encodeURIComponent(m.id)}/export?format=json`, download: '' }, 'JSON')) : null,
       s ? h('a', { href: `${runHref(m.id)}/tournament` }, 'Tournament') : null),
+    c.resume && detail.cost_raise ? resumeForm(detail.cost_raise, values) : null,
     h('details', null, h('summary', null, 'Goal, budget and models'),
       h('p', null, m.goal_text), h('p', null, `Budget (${m.budget_source}): ${budgetText(m.budget)}`),
+      m.budget_raises && m.budget_raises.length ? h('ul', { 'aria-label': 'Cost limit raises' }, m.budget_raises.map(raiseLine)) : null,
       h('p', null, `Spend: ${usd(m.spend_usd)} USD, ${m.tokens} tokens`, m.unpriced_calls ? `, ${m.unpriced_calls} calls of unknown cost` : ''),
       runModelsBlock(m.models)),
     s ? [

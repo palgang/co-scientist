@@ -73,6 +73,24 @@ class BudgetUsage(BaseModel):
     elapsed_s: float = 0.0
 
 
+class BudgetRaise(Record):
+    """One increase of a run's cost limit (specs/010 data-model.md). Written once."""
+
+    KIND: ClassVar[str] = "budget_raise"
+    ID_PREFIX: ClassVar[str] = "brs"
+
+    run_id: str
+    previous_usd: float = Field(gt=0)
+    new_usd: float = Field(allow_inf_nan=False)
+    by: str
+
+    @model_validator(mode="after")
+    def _is_an_increase(self) -> BudgetRaise:
+        if self.new_usd <= self.previous_usd:
+            raise ValueError("a raised limit must be above the previous one")
+        return self
+
+
 class LiteratureSourceKind(StrEnum):
     BUILTIN = "builtin"
     SCHOLARLY_API = "scholarly_api"

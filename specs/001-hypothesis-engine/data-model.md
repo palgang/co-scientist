@@ -86,7 +86,8 @@ otherwise the run is refused naming agent, model and capability (FR-025).
 
 Transitions: `draft → refused` (goal screen fails); `draft → running`; `running ⇄ paused`;
 `running → stopped` (budget or scientist); `running → completed` (converged or max iterations);
-`stopped|paused → running` (resume, if budget remains). Overview is produced on entering `stopped`
+`stopped|paused → running` (resume; after a stop on the run's own cost limit this
+needs a higher limit, see [010](../010-raise-budget-on-resume/data-model.md)). Overview is produced on entering `stopped`
 or `completed`.
 
 ## Hypothesis

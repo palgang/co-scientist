@@ -18,6 +18,9 @@ The new-run form's "Models" section, the models on the run view and the administ
 models" screen are specified in
 [specs/009 contracts/ui.md](../../009-per-run-agent-models/contracts/ui.md).
 
+Resuming a run that stopped on its cost limit is specified in
+[specs/010 contracts/ui.md](../../010-raise-budget-on-resume/contracts/ui.md).
+
 Rules:
 
 - Controls the API would refuse are not offered: steering, pause, resume and delete appear only for

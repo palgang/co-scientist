@@ -21,7 +21,7 @@ Record shapes mirror [data-model.md](../data-model.md) and the CLI's JSON output
 | `GET /api/runs/{id}/export?format=md\|json` | any member | the CLI export as a download |
 | `POST /api/runs/{id}/steer` | owner or admin | `202 SteeringRequest`. Body `{action, payload}` with `action` in `add_hypothesis`, `add_review`, `mark` |
 | `POST /api/runs/{id}/pause` | owner or admin | `202`; the run pauses after in-flight tasks |
-| `POST /api/runs/{id}/resume` | owner or admin | `202`; a worker continues the run (refused at the cap) |
+| `POST /api/runs/{id}/resume` | owner or admin | `202`; a worker continues the run (refused at the cap). Optional body `{max_cost_usd}` for a run that stopped on its cost limit ([010](../../010-raise-budget-on-resume/contracts/api.md)) |
 | `DELETE /api/runs/{id}` | owner or admin | `204`; the worker stops at the next task boundary; data removed; audited |
 
 [009](../../009-per-run-agent-models/contracts/api.md) adds `GET /api/models`, `GET` and

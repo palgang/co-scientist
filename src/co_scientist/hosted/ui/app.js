@@ -204,6 +204,10 @@ async function submit(form) {
     await act(api.allowModels(allowed), rt, 'Saved. New runs can use the ticked models.', { allowed });
     return;
   }
+  if (kind === 'resume') {
+    await act(api.resume(rt.id, r.resumeBody(f)), rt, 'Resumed.', f);
+    return;
+  }
   // steerRequest runs inside the promise, so a malformed form is shown like a refused request.
   const send = Promise.resolve().then(() => {
     const { action, payload } = r.steerRequest(kind, f);

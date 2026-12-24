@@ -51,6 +51,7 @@ as a snapshot object. Every hosted object carries `schema: 1`; a reader refuses 
 
 `HostedState`: `queued` → `running` ⇄ `between_segments` → `completed` \| `stopped` \| `paused`
 \| `refused` \| `failed`; any → `deleted`. `paused` and `stopped` resume to `queued`.
+`RunMeta.budget_raises` is added by [010](../010-raise-budget-on-resume/data-model.md).
 
 ## Lease
 

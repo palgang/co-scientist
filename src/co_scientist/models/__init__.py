@@ -23,6 +23,7 @@ from co_scientist.models.model_config import (
 from co_scientist.models.review import Review, Reviewer, ReviewKind, ReviewVerdict
 from co_scientist.models.run import (
     Budget,
+    BudgetRaise,
     BudgetUsage,
     LiteratureSettings,
     LiteratureSourceKind,
@@ -40,6 +41,7 @@ __all__ = [
     "AgentTask",
     "Attachment",
     "Budget",
+    "BudgetRaise",
     "BudgetUsage",
     "Capabilities",
     "Cluster",
