@@ -1,0 +1,118 @@
+# Gemini text chat models served on Vertex AI, offered to administrators without a configuration
+# entry (specs/009 FR-019, research.md R9). Checked 2026-12-24.
+#
+# id          Google's model ID, also the profile name
+# locations   Vertex locations that serve it, in order of preference
+# input, output, cached   USD per million tokens on the global endpoint (elsewhere +10%); where
+#             Google has two prices, the higher one, so budgets err high
+# max_output  output limit of one non-streaming request
+# note        what an administrator should know before allowing it
+
+[[models]]
+id = "gemini-4-argon"
+locations = ["eu", "us", "global"]
+input = 4.0
+output = 20.0
+cached = 0.20
+max_output = 32768
+
+[[models]]
+id = "gemini-4-carbon"
+locations = ["eu", "us", "global"]
+input = 4.0
+output = 20.0
+cached = 0.20
+max_output = 32768
+
+[[models]]
+id = "gemini-4-neon"
+locations = ["eu", "us", "global"]
+input = 3.0
+output = 15.0
+cached = 0.15
+max_output = 65536
+
+[[models]]
+id = "gemini-4-hydrogen"
+locations = ["eu", "us", "global"]
+input = 1.5
+output = 7.5
+cached = 0.075
+max_output = 65536
+
+[[models]]
+id = "gemini-helium"
+locations = ["global", "us"]
+input = 1.5
+output = 7.5
+cached = 0.075
+max_output = 65536
+note = "only for enterprise customers verified by Google"
+
+[[models]]
+id = "gemini-3.8-flash"
+locations = ["eu", "us", "global"]
+input = 1.5
+output = 7.5
+cached = 0.15
+max_output = 65536
+
+[[models]]
+id = "gemini-3.7-flash"
+locations = ["eu", "us", "global"]
+input = 1.5
+output = 7.5
+cached = 0.15
+max_output = 65536
+note = "retires 28 January 2027"
+
+[[models]]
+id = "gemini-3.6-flash"
+locations = ["eu", "us", "global"]
+input = 1.5
+output = 7.5
+cached = 0.15
+max_output = 65536
+note = "retires 28 January 2027, closed to projects not already using it"
+
+[[models]]
+id = "gemini-3.5-flash"
+locations = ["eu", "us", "global"]
+input = 1.5
+output = 9.0
+cached = 0.15
+max_output = 65536
+
+[[models]]
+id = "gemini-3.5-flash-lite"
+locations = ["eu", "us", "global"]
+input = 0.30
+output = 2.50
+cached = 0.03
+max_output = 65536
+
+[[models]]
+id = "gemini-3.1-pro-preview"
+locations = ["global"]
+input = 4.0
+output = 18.0
+cached = 0.40
+max_output = 65536
+note = "preview"
+
+[[models]]
+id = "gemini-3.1-flash-lite"
+locations = ["eu", "us", "global"]
+input = 0.25
+output = 1.50
+cached = 0.025
+max_output = 65536
+
+[[models]]
+id = "gemini-3-flash-preview"
+locations = ["global"]
+input = 0.50
+output = 3.00
+cached = 0.05
+max_output = 65536
+note = "preview"

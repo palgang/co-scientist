@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from co_scientist.config import (
+    AppConfig,
     ConfigError,
     apply_overrides,
     builtin_config,
@@ -168,6 +169,30 @@ def test_cli_overrides() -> None:
         apply_overrides(cfg, ["evolution=missing"])
     with pytest.raises(ConfigError):
         apply_overrides(cfg, ["nonsense"])
+
+
+def two_models(**agents: object) -> AppConfig:
+    data = {
+        "models": {
+            "opus": {"provider": "anthropic", "model": "claude-opus-5-5"},
+            "haiku": {"provider": "anthropic", "model": "claude-haiku-5-5"},
+        },
+        "agents": {"default": "opus", **agents},
+    }
+    return parse_config(data, "t")
+
+
+def test_overrides_cannot_change_the_safety_model() -> None:
+    """specs/009 FR-012."""
+    with pytest.raises(ConfigError, match="safety"):
+        apply_overrides(two_models(), ["safety=haiku"])
+    updated = apply_overrides(two_models(), None, default_model="haiku")
+    assert updated.model_for(AgentName.SAFETY) == "opus"
+    assert updated.model_for(AgentName.GENERATION) == "haiku"
+    configured = two_models(safety={"model": "opus", "max_tokens": 700})
+    updated = apply_overrides(configured, None, default_model="haiku")
+    assert updated.model_for(AgentName.SAFETY) == "opus"
+    assert updated.settings_for(AgentName.SAFETY).max_tokens == 700
 
 
 def test_no_secret_values_in_profiles(monkeypatch: pytest.MonkeyPatch) -> None:

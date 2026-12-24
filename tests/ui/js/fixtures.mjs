@@ -65,3 +65,14 @@ export const overview = {
   },
   feedback: { id: 'meta_f', run_id: 'run_1', iteration: 2, kind: 'feedback', content: 'Reviews favour barrier ideas.', directions: [] },
 };
+
+// GET /api/models and GET /api/admin/models (specs/009 contracts/api.md).
+const AGENTS = ['supervisor', 'generation', 'reflection', 'ranking', 'proximity', 'evolution', 'meta_review'];
+const flash = { name: 'flash', label: 'gemini-2.5-flash', capabilities: 'JSON output, tools, 1,048,576-token context', price_known: false };
+const pro = { name: 'pro', label: 'gemini-3-pro <b>', capabilities: 'JSON schema output, 1,000,000-token context', price_known: true };
+export const models = {
+  agents: AGENTS.map((agent) => ({ agent, default: 'opus', default_label: 'claude-opus-5-5' })),
+  models: [flash, pro],
+};
+export const adminModels = { models: [{ ...flash, allowed: true }, { ...pro, allowed: false }], stale: ['old-gemini'], outside_policy: ['gemini-3.1-pro-preview'] };
+export const runModels = { chosen: { generation: 'flash' }, default_model: 'opus', defaults: Object.fromEntries(AGENTS.map((a) => [a, 'opus'])) };

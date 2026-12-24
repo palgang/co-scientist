@@ -65,7 +65,11 @@ function show(node) {
 // this load is still the current one.
 async function load(rt, extra = {}) {
   me = me || (await api.me());
-  if (rt.view === 'new') return { node: r.newRunView({ settings: await api.settings(), ...extra }) };
+  if (rt.view === 'new') {
+    const [settings, models] = await Promise.all([api.settings(), api.models()]);
+    return { node: r.newRunView({ settings, models, ...extra }) };
+  }
+  if (rt.view === 'admin-models') return { node: r.adminModelsView({ data: await api.adminModels(), ...extra }) };
   if (rt.view === 'runs') {
     const [runs, settings] = await Promise.all([api.runs(), api.settings()]);
     return { node: r.runsView({ me, runs, settings, page: rt.page, ...extra }) };
@@ -188,11 +192,16 @@ async function submit(form) {
       const meta = await api.createRun(r.goalBody(f));
       location.hash = `#/runs/${encodeURIComponent(meta.id)}`;
     } catch (err) {
-      const settings = await api.settings().catch(() => null);
+      const [settings, models] = await Promise.all([api.settings().catch(() => null), api.models().catch(() => null)]);
       const here = r.sameView(rt, route());
-      if (here) show(r.newRunView({ settings, error: err, values: f }));
+      if (here) show(r.newRunView({ settings, models, error: err, values: f }));
       announce(here ? err.message : refusal(err));
     }
+    return;
+  }
+  if (kind === 'allowed-models') {
+    const allowed = new FormData(form).getAll('allowed');
+    await act(api.allowModels(allowed), rt, 'Saved. New runs can use the ticked models.', { allowed });
     return;
   }
   // steerRequest runs inside the promise, so a malformed form is shown like a refused request.
@@ -215,6 +224,14 @@ document.addEventListener('submit', async (ev) => {
     await once(`form:${form.dataset.form}`, () => submit(form));
   } finally {
     if (form.isConnected) busy(form, false);
+  }
+});
+
+document.addEventListener('click', (ev) => {
+  const button = ev.target.closest('button[data-tick-all]');
+  if (!button) return;
+  for (const box of button.form.elements) {
+    if (box.name === button.dataset.tickAll) box.checked = true;
   }
 });
 

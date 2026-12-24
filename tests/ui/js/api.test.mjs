@@ -90,3 +90,13 @@ test('an unreadable answer is a network failure, unless its status already says 
   await assert.rejects(createApi(cut(200)).runs(), (e) => e instanceof ApiError && e.code === 'network' && e.status === 0);
   await assert.rejects(createApi(cut(404)).runs(), (e) => e instanceof ApiError && e.status === 404);
 });
+
+test('model routes', async () => {
+  const seen = [];
+  const api = createApi(fakeFetch([{ status: 200, body: {} }, { status: 200, body: {} }, { status: 200, body: {} }], seen));
+  await api.models();
+  await api.adminModels();
+  await api.allowModels(['flash']);
+  assert.deepEqual(seen.map((s) => [s.init.method, s.url]), [['GET', '/api/models'], ['GET', '/api/admin/models'], ['PUT', '/api/admin/models']]);
+  assert.deepEqual(JSON.parse(seen[2].init.body), { allowed: ['flash'] });
+});

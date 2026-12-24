@@ -47,6 +47,10 @@ one iteration cannot finish inside it. `run start` resumes a run that was paused
 without repeating finished work, and `--seed` fixes the match pairing when you want a run to be
 reproducible.
 
+`run plan --model AGENT=PROFILE` and `--default-model PROFILE` choose models for one run. The
+safety screen cannot be changed this way: `--model safety=...` is refused (it used to be accepted),
+and `--default-model` leaves the safety model as configured.
+
 The test suite is offline and deterministic: it replays recorded model responses and talks to local
 stub servers, so it needs no credentials and makes no outbound calls.
 
@@ -150,6 +154,13 @@ results. Sources that
 the models cite by id inside the text are shown by title, linked to the source; an id that no
 retrieved source has reads "unavailable source". A research direction the Proximity agent could not
 name reads "Unlabelled direction N".
+
+A member can choose a Gemini model for each agent of a new run; agents left alone use the
+deployment's default, and the run keeps its models until it ends. An administrator decides which
+models are offered, on the "Allowed models" screen, which lists the current Gemini models without
+any extra configuration; until then runs use the defaults. The safety
+screen always uses the deployment's model. See
+[`docs/models.md`](docs/models.md#choosing-models-for-one-run).
 
 Every run has a budget (the team's default unless the member sets one), and a team-wide monthly
 cap (20 USD by default) refuses new runs and stops running ones once it is reached. Every member

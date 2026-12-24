@@ -14,6 +14,10 @@ Every API call goes to workstream B's API ([003 contracts/api.md](../../003-gcp-
 The run view's "Research overview" section, and its extra `GET /api/runs/{id}/overview` call, are
 specified in [specs/006 contracts/ui.md](../../006-run-overview/contracts/ui.md).
 
+The new-run form's "Models" section, the models on the run view and the administrators' "Allowed
+models" screen are specified in
+[specs/009 contracts/ui.md](../../009-per-run-agent-models/contracts/ui.md).
+
 Rules:
 
 - Controls the API would refuse are not offered: steering, pause, resume and delete appear only for

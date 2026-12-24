@@ -55,6 +55,9 @@ export function createApi(fetchImpl = globalThis.fetch.bind(globalThis), base = 
   return {
     me: () => request('GET', '/api/me'),
     settings: () => request('GET', '/api/settings'),
+    models: () => request('GET', '/api/models'),
+    adminModels: () => request('GET', '/api/admin/models'),
+    allowModels: (allowed) => request('PUT', '/api/admin/models', { allowed }),
     runs: () => request('GET', '/api/runs'),
     run: (id) => request('GET', `/api/runs/${enc(id)}`),
     createRun: (body) => request('POST', '/api/runs', body),

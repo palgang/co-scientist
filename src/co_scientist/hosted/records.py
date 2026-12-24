@@ -40,6 +40,13 @@ class TeamSettings(HostedRecord):
     max_concurrent_runs: int = Field(default=3, ge=1)
     segment_seconds: int = Field(default=4 * 3600, ge=60)
     max_consecutive_failures: int = Field(default=3, ge=1)
+    # Profile names of the Gemini models members may choose for a run (specs/009 FR-009).
+    allowed_models: list[str] = Field(default_factory=list)
+
+    @field_validator("allowed_models")
+    @classmethod
+    def _unique_names(cls, value: list[str]) -> list[str]:
+        return sorted(set(value))
 
 
 class AuditEntry(HostedRecord):
@@ -67,6 +74,16 @@ ACTIVE = {HostedState.QUEUED, HostedState.RUNNING, HostedState.BETWEEN_SEGMENTS}
 FINAL = {HostedState.COMPLETED, HostedState.REFUSED, HostedState.FAILED, HostedState.DELETED}
 
 
+class RunModels(BaseModel):
+    """The models a run was submitted with (specs/009 data-model.md). Written once."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    chosen: dict[str, str] = Field(default_factory=dict)
+    default_model: str | None = None
+    defaults: dict[str, str] = Field(default_factory=dict)
+
+
 class RunMeta(HostedRecord):
     id: str = Field(default_factory=lambda: new_id("hr"))
     owner: str
@@ -78,6 +95,8 @@ class RunMeta(HostedRecord):
     seed_hypotheses: list[str] = Field(default_factory=list)
     budget: Budget
     budget_source: Literal["member", "default"] = "default"
+    # None for a run stored before specs/009: it uses the deployment's configuration.
+    models: RunModels | None = None
     state: HostedState = HostedState.QUEUED
     run_id: str | None = None
     status_message: str = "queued"

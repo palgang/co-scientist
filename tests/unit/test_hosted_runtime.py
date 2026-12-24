@@ -88,6 +88,21 @@ def test_the_app_is_built_from_the_environment(tmp_path: Path) -> None:
     assert client.get("/api/me").json() == {"email": "me@lab.eu", "role": "member"}
 
 
+def test_the_api_reads_the_deployments_models(tmp_path: Path) -> None:
+    """specs/009 T005: from the team's stored file on each request, or an explicit file."""
+    from fastapi.testclient import TestClient
+
+    env = local_env(tmp_path, CO_SCIENTIST_DEV_USER="me@lab.eu", CO_SCIENTIST_WORKDIR=str(tmp_path))
+    client = TestClient(runtime.app_from_env(env))
+    assert client.get("/api/models").json()["agents"][3]["default"] == "opus"
+    Team(LocalBlobStore(tmp_path / "bucket")).store.put(CONFIG_KEY, EXAMPLE.read_bytes())
+    assert client.get("/api/models").json()["agents"][3]["default"] == "sonnet"
+    other = tmp_path / "other.toml"
+    other.write_text('[models.m]\nprovider = "gemini"\nmodel = "g"\n[agents]\ndefault = "m"\n')
+    client = TestClient(runtime.app_from_env(env, config_path=other))
+    assert client.get("/api/models").json()["agents"][3]["default"] == "m"
+
+
 def test_hosted_worker_needs_a_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("CO_SCIENTIST_RUN_ID", raising=False)
     result = runner.invoke(cli.app, ["hosted", "worker"])

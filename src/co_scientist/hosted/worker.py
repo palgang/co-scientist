@@ -19,8 +19,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from co_scientist import steering
-from co_scientist.config import AppConfig
+from co_scientist import model_choice, steering
+from co_scientist.config import AppConfig, ConfigError
 from co_scientist.hosted.launcher import Launcher
 from co_scientist.hosted.records import (
     ACTIVE,
@@ -193,11 +193,12 @@ class Worker:
         settings = self.team.settings()
         seconds = self.options.segment_seconds or settings.segment_seconds
         deadline = self.options.clock() + seconds
-        registry = self.registry_factory(self.config)
+        config = self._config_for(seg)
+        registry = self.registry_factory(config)
         supervisor = Supervisor(seg.memory, registry, on_event=lambda m: log.info("%s", m))
         try:
             if seg.run_id is None:
-                planned = await self._screen_and_plan(seg, supervisor)
+                planned = await self._screen_and_plan(seg, supervisor, config)
                 if planned is None:
                     return self.team.get_run(seg.meta.id)
             self._apply_inbox(seg)
@@ -218,7 +219,38 @@ class Worker:
         finally:
             await registry.aclose()
 
-    async def _screen_and_plan(self, seg: _Segment, supervisor: Supervisor) -> Run | None:
+    def _config_for(self, seg: _Segment) -> AppConfig:
+        """The deployment's configuration with this run's own models (specs/009 FR-006, FR-016).
+
+        A planned run keeps the profiles it was planned with, so one redefined since does not
+        change its models. Before that, the models recorded on submission are applied. The region
+        policy is always the deployment's current one (specs/002 FR-A08).
+        """
+        if seg.run_id is not None:
+            run = seg.memory.find(Run, seg.run_id)
+            if run is not None:
+                return self.config.model_copy(update={"profiles": run.config.profiles})
+        recorded = seg.meta.models
+        if recorded is None:
+            return self.config
+        config = model_choice.with_catalogue(self.config, recorded.chosen.values())
+        models: dict[str, str] = {}
+        # Only the assignable agents: a record never decides the safety screen's model.
+        for agent in model_choice.ASSIGNABLE:
+            name = recorded.chosen.get(agent.value) or recorded.defaults.get(agent.value)
+            if name is None or name == self.config.model_for(agent):
+                continue
+            if name not in config.profiles:
+                raise ConfigError(
+                    f"{agent.value}: the run's model {name!r} is no longer in the deployment's "
+                    "configuration"
+                )
+            models[agent.value] = name
+        return model_choice.apply(config, models)
+
+    async def _screen_and_plan(
+        self, seg: _Segment, supervisor: Supervisor, config: AppConfig
+    ) -> Run | None:
         meta = seg.meta
         goal = ResearchGoal(
             text=meta.goal_text,
@@ -227,7 +259,7 @@ class Worker:
             seed_hypotheses=meta.seed_hypotheses,
         )
         self.team.update_run(meta.id, lambda m: _status(m, HostedState.RUNNING, "screening goal"))
-        goal = await supervisor.screen(goal, self.config)
+        goal = await supervisor.screen(goal, config)
         if goal.safety_verdict != SafetyVerdict.ALLOWED:
             self._save(seg)
             self.team.update_run(
@@ -238,7 +270,7 @@ class Worker:
             )
             return None
         self.team.update_run(meta.id, lambda m: _status(m, HostedState.RUNNING, "planning run"))
-        run = await supervisor.plan_run(goal, self.config, meta.budget)
+        run = await supervisor.plan_run(goal, config, meta.budget)
         seg.run_id = run.id
 
         def planned(m: RunMeta) -> None:

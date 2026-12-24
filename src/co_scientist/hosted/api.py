@@ -5,6 +5,7 @@ metadata, steering requests in a run's inbox, and team settings. It never calls 
 model call happens in a worker, behind the safety screen (FR-B05).
 """
 
+import logging
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -14,7 +15,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from co_scientist import export, views
+from co_scientist import export, model_choice, views
+from co_scientist.config import AppConfig, ConfigError, builtin_config
 from co_scientist.hosted.access import Action, Identity, allowed, role_of
 from co_scientist.hosted.identity import Unauthenticated
 from co_scientist.hosted.launcher import Launcher
@@ -23,9 +25,11 @@ from co_scientist.hosted.records import (
     FINAL,
     HostedState,
     RunMeta,
+    RunModels,
     SteeringRequest,
     TeamSettings,
 )
+from co_scientist.hosted.redact import public_export, public_hypothesis, public_routes, public_text
 from co_scientist.hosted.snapshot import SnapshotCache
 from co_scientist.hosted.team import RunNotFound, Team
 from co_scientist.memory.sqlite_store import SQLiteMemory
@@ -34,6 +38,8 @@ from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus
 from co_scientist.models.run import Budget, Run
 from co_scientist.models.telemetry import SourceRecord
 from co_scientist.models.tournament import Cluster, TournamentMatch, current_clusters
+
+log = logging.getLogger("co_scientist.hosted.api")
 
 IdentityResolver = Callable[[Mapping[str, str]], Identity]
 
@@ -52,6 +58,13 @@ class NewRun(BaseModel):
     preferences: list[str] = Field(default_factory=list)
     seed_hypotheses: list[str] = Field(default_factory=list)
     budget: Budget | None = None
+    models: dict[str, str] | None = None  # agent -> profile, for this run only (specs/009)
+
+
+class AllowedModels(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    allowed: list[str]
 
 
 class Steer(BaseModel):
@@ -90,6 +103,7 @@ def create_app(
     launcher: Launcher,
     identity: IdentityResolver,
     cache: SnapshotCache,
+    deployment: Callable[[], AppConfig] = builtin_config,
 ) -> FastAPI:
     app = FastAPI(title="Co-Scientist team API", version="1")
 
@@ -159,6 +173,50 @@ def create_app(
                 f"{len(active)} runs are active; the team allows {settings.max_concurrent_runs}",
             )
 
+    def models_config() -> AppConfig:
+        try:
+            return deployment()
+        except ConfigError as exc:
+            log.error("the deployment's model configuration is invalid: %s", exc)
+            raise ApiError(
+                503,
+                "config_error",
+                "the deployment's model configuration cannot be read; ask an administrator",
+            ) from exc
+
+    def chosen_models(settings: TeamSettings, models: dict[str, str]) -> RunModels:
+        config = models_config()
+        problems = model_choice.check(config, models, settings.allowed_models)
+        if problems:
+            raise ApiError(
+                422,
+                "invalid_models",
+                "; ".join(str(p) for p in problems),
+                problems=[{"agent": p.agent, "message": p.message} for p in problems],
+            )
+        return RunModels(
+            chosen=models,
+            default_model=config.default_model,
+            defaults=model_choice.defaults(config),
+        )
+
+    def refuse_ineligible(names: list[str]) -> None:
+        unknown = sorted(set(names) - set(model_choice.eligible(models_config())))
+        if unknown:
+            listed = ", ".join(repr(n) for n in unknown)
+            raise ApiError(
+                422, "invalid_models", f"not a Gemini model of this deployment: {listed}"
+            )
+
+    def admin_only(who: Identity, settings: TeamSettings, message: str) -> None:
+        if not allowed(who, Action.SETTINGS, settings):
+            raise ApiError(403, "forbidden", message)
+
+    def meta_json(meta: RunMeta) -> dict[str, Any]:
+        data = meta.model_dump(mode="json")
+        data["status_message"] = public_text(meta.status_message)
+        return data
+
     def visible(hyps: list[Hypothesis]) -> list[Hypothesis]:
         return [h for h in hyps if h.status != HypothesisStatus.WITHHELD]
 
@@ -183,8 +241,11 @@ def create_app(
     @app.get("/api/settings")
     def get_settings(who: Caller) -> dict[str, Any]:
         spend = team.month_spend()
+        settings = team.settings()
+        # Members see the allowed models through /api/models only (specs/009 FR-009).
+        hidden = set() if allowed(who, Action.SETTINGS, settings) else {"allowed_models"}
         return {
-            **team.settings().model_dump(mode="json"),
+            **settings.model_dump(mode="json", exclude=hidden),
             "month_spend": {
                 "month": spend.month,
                 "cost_usd": round(spend.cost_usd, 4),
@@ -195,20 +256,70 @@ def create_app(
 
     @app.put("/api/settings")
     def put_settings(who: Caller, body: TeamSettings) -> dict[str, Any]:
-        if not allowed(who, Action.SETTINGS, team.settings()):
-            raise ApiError(403, "forbidden", "only administrators may change team settings")
+        current = team.settings()
+        admin_only(who, current, "only administrators may change team settings")
         if not body.admins:
             raise ApiError(422, "invalid_body", "admins: at least one administrator is required")
         body.admins = sorted({a.strip().lower() for a in body.admins if a.strip()})
+        if "allowed_models" not in body.model_fields_set:
+            body.allowed_models = current.allowed_models  # a client that does not know the key
+        added = [n for n in body.allowed_models if n not in current.allowed_models]
+        if added:
+            refuse_ineligible(added)
         return team.save_settings(body, who.email).model_dump(mode="json")
+
+    @app.get("/api/models")
+    def list_models(who: Caller) -> dict[str, Any]:
+        """The agents a member may choose a model for, and the models to choose from."""
+        config = models_config()
+        offered = model_choice.selectable(config, team.settings().allowed_models)
+        return {
+            "agents": [
+                {
+                    "agent": agent,
+                    "default": name,
+                    "default_label": model_choice.label(config.profiles[name]),
+                }
+                for agent, name in model_choice.defaults(config).items()
+            ],
+            "models": [model_choice.describe(p, config.region_policy) for p in offered.values()],
+        }
+
+    def admin_models(settings: TeamSettings) -> dict[str, Any]:
+        config = models_config()
+        profiles = model_choice.eligible(config)
+        return {
+            "models": [
+                {
+                    **model_choice.describe(p, config.region_policy),
+                    "allowed": name in settings.allowed_models,
+                }
+                for name, p in profiles.items()
+            ],
+            "stale": [n for n in settings.allowed_models if n not in profiles],
+            "outside_policy": model_choice.outside_policy(config),
+        }
+
+    @app.get("/api/admin/models")
+    def get_allowed_models(who: Caller) -> dict[str, Any]:
+        settings = team.settings()
+        admin_only(who, settings, "only administrators may see the list of allowed models")
+        return admin_models(settings)
+
+    @app.put("/api/admin/models")
+    def put_allowed_models(who: Caller, body: AllowedModels) -> dict[str, Any]:
+        admin_only(who, team.settings(), "only administrators may change the allowed models")
+        refuse_ineligible(body.allowed)
+        return admin_models(team.set_allowed_models(body.allowed, who.email))
 
     @app.get("/api/runs")
     def list_runs(who: Caller) -> list[dict[str, Any]]:
-        return [m.model_dump(mode="json") for m in team.list_runs()]
+        return [meta_json(m) for m in team.list_runs()]
 
     @app.post("/api/runs", status_code=201)
     def create_run(who: Caller, body: NewRun) -> dict[str, Any]:
         settings = team.settings()
+        models = chosen_models(settings, body.models or {})
         room_for_a_run(settings)
         meta = team.create_run(
             RunMeta(
@@ -219,18 +330,23 @@ def create_app(
                 seed_hypotheses=body.seed_hypotheses,
                 budget=body.budget or settings.default_budget,
                 budget_source="member" if body.budget else "default",
+                models=models,
             )
         )
         team.audit(who.email, "run.create", meta.id)
         launcher.launch(meta.id)
-        return meta.model_dump(mode="json")
+        return meta_json(meta)
 
     @app.get("/api/runs/{run_id}")
     def get_run(who: Caller, run_id: str) -> dict[str, Any]:
         meta = find_run(run_id)
         ws = workspace(meta)
         status = views.status_payload(ws[0], ws[1]) if ws else None
-        return {"meta": meta.model_dump(mode="json"), "status": status}
+        if status:
+            if status["run"]["status_message"]:
+                status["run"]["status_message"] = public_text(status["run"]["status_message"])
+            status["non_eu_processing"] = public_routes(status["non_eu_processing"])
+        return {"meta": meta_json(meta), "status": status}
 
     @app.get("/api/runs/{run_id}/hypotheses")
     def list_hypotheses(
@@ -249,7 +365,7 @@ def create_app(
         h = ws[0].find(Hypothesis, hypothesis_id) if ws else None
         if ws is None or h is None or h.run_id != ws[1].id or h.status == HypothesisStatus.WITHHELD:
             raise ApiError(404, "not_found", f"no hypothesis {hypothesis_id} in run {run_id}")
-        return views.hypothesis_detail(ws[0], h).payload()
+        return views.hypothesis_detail(ws[0], public_hypothesis(h)).payload()
 
     @app.get("/api/runs/{run_id}/tournament")
     def tournament(who: Caller, run_id: str) -> dict[str, Any]:
@@ -318,9 +434,9 @@ def create_app(
         ws = workspace(meta)
         if ws is None:
             raise ApiError(409, "not_planned", "the run has no results yet")
-        data = export.collect(ws[0], ws[1].id)
+        data = public_export(export.collect(ws[0], ws[1].id))
         if format == "json":
-            text, media = export.to_json(data), "application/json"
+            text, media = export.to_json(data, hide_connections=True), "application/json"
         else:
             text, media = export.to_markdown(data), "text/markdown; charset=utf-8"
         name = f"{meta.id}.{format}"
@@ -360,7 +476,7 @@ def create_app(
         if meta.state == HostedState.RUNNING:
             team.send(SteeringRequest(run_id=meta.id, actor=who.email, action="pause"))
         team.audit(who.email, "run.pause", meta.id)
-        return meta.model_dump(mode="json")
+        return meta_json(meta)
 
     @app.post("/api/runs/{run_id}/resume", status_code=202)
     def resume(who: Caller, run_id: str) -> dict[str, Any]:
@@ -380,7 +496,7 @@ def create_app(
             raise ApiError(409, "not_resumable", f"the run is {meta.state.value}")
         team.audit(who.email, "run.resume", meta.id)
         launcher.launch(meta.id)
-        return meta.model_dump(mode="json")
+        return meta_json(meta)
 
     @app.delete("/api/runs/{run_id}", status_code=204)
     def delete(who: Caller, run_id: str) -> Response:

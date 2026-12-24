@@ -37,3 +37,7 @@ fieldset { border: 1px solid var(--line); border-radius: .3rem; }
 .transcript, .critique { white-space: pre-wrap; }
 .chart { color: var(--accent); display: block; margin: .5rem 0; }
 .pager { display: flex; gap: 1rem; }
+.models { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: 0 1rem; }
+.models select { width: 100%; min-width: 0; }
+.check { display: grid; grid-template-columns: auto 1fr; gap: 0 .6rem; align-items: baseline; margin-bottom: .5rem; }
+.check small { grid-column: 2; }

@@ -34,6 +34,71 @@ fallback.
 | 32k+ context (ranking) | Debate matches become single-turn comparisons, recorded as such |
 | Embeddings | TF-IDF, unless `agents.similarity` asks for model-judged scoring |
 
+## Choosing models for one run
+
+The configuration sets the defaults. One run can use other models for the supervisor, generation,
+reflection, ranking, proximity, evolution and meta-review agents (specs/009):
+
+- **Command line:** `run plan <goal> --model generation=flash --default-model sonnet`, with profile
+  names from the configuration, or Gemini model IDs from the list below.
+- **Team deployment:** the "Models" section of the new-run form, or `models` in `POST /api/runs`.
+  It offers the Gemini models an administrator ticked under "Allowed models" (`allowed_models`
+  in the team settings, empty at first): the configured profiles with `provider = "gemini"` or a
+  Vertex model `google/gemini-…`, and the built-in list below.
+
+Rules, the same for both:
+
+- The safety screen always uses the deployment's model: choosing one for `safety` is refused, and
+  `--default-model` does not change it. The embedding model and `agents.similarity` are not part
+  of the choice either.
+- A model that lacks something its agent needs, or that the region policy refuses, is refused
+  before any model call, naming the agent and the reason.
+- When `CO_SCIENTIST_HOSTED_STORE` is set, the command line accepts only that deployment's allowed
+  models. Without it, any chat profile of the configuration can be chosen.
+- A team run records the choice and the defaults in effect when it was submitted. Later changes to
+  the allowed models, the defaults or a profile's definition do not affect it.
+- An agent keeps its own settings (`effort`, `max_tokens`) with the chosen model. A model without
+  `pricing` counts as [unknown price](#cost-and-budgets).
+
+Rolling a deployment back to a version from before this feature is safe, but that version ignores
+recorded choices, and drops the allowed models when it saves the team settings.
+
+### Built-in Gemini models
+
+When the configuration has a Vertex profile, these Gemini models can be allowed and chosen without
+a profile of their own. The list is
+[`gemini_models.toml`](../src/co_scientist/gemini_models.toml), checked on 24 December 2026.
+
+| Model | EU | USD per million tokens (input / output) | Note |
+|---|---|---|---|
+| `gemini-4-argon`, `gemini-4-carbon` | yes | 4 / 20 | |
+| `gemini-4-neon` | yes | 3 / 15 | |
+| `gemini-4-hydrogen` | yes | 1.5 / 7.5 | |
+| `gemini-helium` | no | 1.5 / 7.5 | only for enterprise customers verified by Google |
+| `gemini-3.8-flash` | yes | 1.5 / 7.5 | |
+| `gemini-3.7-flash` | yes | 1.5 / 7.5 | retires 28 January 2027 |
+| `gemini-3.6-flash` | yes | 1.5 / 7.5 | retires 28 January 2027, closed to projects not already using it |
+| `gemini-3.5-flash` | yes | 1.5 / 9 | |
+| `gemini-3.5-flash-lite` | yes | 0.30 / 2.50 | |
+| `gemini-3.1-pro-preview` | no | 4 / 18 | preview |
+| `gemini-3.1-flash-lite` | yes | 0.25 / 1.50 | |
+| `gemini-3-flash-preview` | no | 0.50 / 3 | preview |
+
+- **Project:** that of the default model's profile if it is on Vertex, else of the first Gemini
+  profile, else of the first Vertex profile. Profiles with a `base_url` are not used for this.
+- **Location:** the same profile's region if the model is served there, else the EU multi-region,
+  else the first location in the file. A model processed outside the EU says so. With a
+  [region policy](#keeping-calls-in-the-eu-optional) it is not offered, unless an `allow` entry names it.
+- **Price:** the global endpoint's list price, plus 10% elsewhere. Where Google has two prices (a
+  lower one until the end of 2026, or a higher one for long prompts), the higher one is used.
+- **Your own profile wins.** Define a profile for the same model to change its region, price or
+  limits; the built-in entry then disappears.
+- **Access is not checked.** Google decides which models a project may call. If one is not
+  available, the run that uses it reports the error. To check first, define a profile for it, assign
+  it to an agent in a local configuration, and run `co-scientist models check` (one small paid call).
+- Not listed: retired models (2.5 and older), and image, video, live, speech, embedding, robotics,
+  computer-use and cyber models.
+
 ## Literature sources
 
 Generation, Reflection (full and deep reviews) and Evolution ground their work in literature.
