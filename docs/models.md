@@ -34,6 +34,36 @@ fallback.
 | 32k+ context (ranking) | Debate matches become single-turn comparisons, recorded as such |
 | Embeddings | TF-IDF, unless `agents.similarity` asks for model-judged scoring |
 
+## Choosing models for one run
+
+The configuration sets the defaults. One run can use other models for the supervisor, generation,
+reflection, ranking, proximity, evolution and meta-review agents (specs/009):
+
+- **Command line:** `run plan <goal> --model generation=flash --default-model sonnet`, with profile
+  names from the configuration.
+- **Team deployment:** the "Models" section of the new-run form, or `models` in `POST /api/runs`.
+  It offers the Gemini profiles an administrator ticked under "Allowed models" (`allowed_models`
+  in the team settings, empty at first). Gemini profiles are those with `provider = "gemini"` and
+  Vertex profiles whose model is `google/gemini-…`. Profiles themselves are only defined in the
+  configuration file.
+
+Rules, the same for both:
+
+- The safety screen always uses the deployment's model: choosing one for `safety` is refused, and
+  `--default-model` does not change it. The embedding model and `agents.similarity` are not part
+  of the choice either.
+- A model that lacks something its agent needs, or that the region policy refuses, is refused
+  before any model call, naming the agent and the reason.
+- When `CO_SCIENTIST_HOSTED_STORE` is set, the command line accepts only that deployment's allowed
+  models. Without it, any chat profile of the configuration can be chosen.
+- A team run records the choice and the defaults in effect when it was submitted. Later changes to
+  the allowed models, the defaults or a profile's definition do not affect it.
+- An agent keeps its own settings (`effort`, `max_tokens`) with the chosen model. A model without
+  `pricing` counts as [unknown price](#cost-and-budgets).
+
+Rolling a deployment back to a version from before this feature is safe, but that version ignores
+recorded choices, and drops the allowed models when it saves the team settings.
+
 ## Literature sources
 
 Generation, Reflection (full and deep reviews) and Evolution ground their work in literature.

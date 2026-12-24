@@ -24,6 +24,9 @@ Record shapes mirror [data-model.md](../data-model.md) and the CLI's JSON output
 | `POST /api/runs/{id}/resume` | owner or admin | `202`; a worker continues the run (refused at the cap) |
 | `DELETE /api/runs/{id}` | owner or admin | `204`; the worker stops at the next task boundary; data removed; audited |
 
+[009](../../009-per-run-agent-models/contracts/api.md) adds `GET /api/models`, `GET` and
+`PUT /api/admin/models`, and `models` on `POST /api/runs`.
+
 Status codes: `401` no or invalid identity, `403` signed in but not allowed (not on the team list
 or not owner/admin), `404` unknown or deleted run, `409` state conflict (cap, concurrency, run
 not steerable), `422` invalid body.

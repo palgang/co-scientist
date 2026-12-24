@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-24
 
-**Status**: Planned
+**Status**: Implemented, pending acceptance
 
 **Input**: GitHub issue #55, "Configuration of the Gemini models per agent for each run", refined in the issue comments. Decisions: the allow-list is a new admin-edited setting with an admin screen; the embedding model is not configurable; the safety screen must not conflict with constitution Principle III; the local CLI/workspace gets an equivalent; the choice is per run only.
 

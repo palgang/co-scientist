@@ -11,7 +11,7 @@ lacks a capability its agent needs and no fallback exists.
 | `co-scientist goal new "<text>"` | Create a goal and screen it | `--constraint`, `--preference`, `--attach FILE` (repeatable) | Goal id, safety verdict |
 | `co-scientist models list` | Show model profiles and per-agent assignment | | Profiles, capabilities, resolved agent → model table |
 | `co-scientist models check` | Validate config and reach each endpoint | `--agent NAME` to check one | Per agent: model, reachable, capabilities, fallbacks; exit 1 on failure |
-| `co-scientist run plan <goal-id>` | Draft a run configuration for review | `--budget-time`, `--budget-tokens`, `--budget-cost`, `--max-iterations`, `--concurrency`, `--model AGENT=PROFILE` (repeatable), `--default-model PROFILE` | Run id (status `draft`) and the configuration, including the resolved agent → model table |
+| `co-scientist run plan <goal-id>` | Draft a run configuration for review | `--budget-time`, `--budget-tokens`, `--budget-cost`, `--max-iterations`, `--concurrency`, `--model AGENT=PROFILE` (repeatable), `--default-model PROFILE` (rules: [009](../../009-per-run-agent-models/contracts/cli.md)) | Run id (status `draft`) and the configuration, including the resolved agent → model table |
 | `co-scientist run edit <run-id>` | Edit a draft configuration | `--criterion`, budget options | Updated configuration |
 | `co-scientist run start <run-id>` | Start or resume a run | `--follow` to stream status | Final status and stop reason |
 | `co-scientist run pause <run-id>` | Pause after in-flight tasks finish | | Status |

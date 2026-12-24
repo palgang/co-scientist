@@ -35,7 +35,8 @@ Members open the service URL; IAP signs them in and the web UI loads at `/`, ser
 service as the API (no extra resources). `deploy.sh` is idempotent: run it again to roll out a new version or change administrators. The
 `--config` file (model profiles, with `project_id` set to your project) is stored in the bucket as
 `team/co-scientist.toml`; without it the built-in defaults apply. Team settings (default budget,
-monthly cap, concurrent runs, administrators) are changed by an administrator in the app.
+monthly cap, concurrent runs, administrators) are changed by an administrator through the API
+(`PUT /api/settings`), and the Gemini models members may choose on the "Allowed models" screen.
 
 ## Releases
 

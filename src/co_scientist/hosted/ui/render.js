@@ -64,6 +64,8 @@ export function goalBody(f) {
   if (num(f.hours) !== null) budget.max_wall_clock_s = Math.round(num(f.hours) * 3600);
   if (num(f.iterations) !== null) budget.max_iterations = num(f.iterations);
   if (Object.keys(budget).length) body.budget = budget;
+  const chosen = Object.entries(f).filter(([k, v]) => k.startsWith('model.') && v).map(([k, v]) => [k.slice('model.'.length), v]);
+  if (chosen.length) body.models = Object.fromEntries(chosen);
   return body;
 }
 
@@ -225,6 +227,40 @@ function provenanceBlock(p) {
     h('dt', null, 'Processed in'), h('dd', null, p.location || 'unknown', nonEu ? h('strong', { class: 'non-eu' }, ' non-EU') : null));
 }
 
+// Per-run models (specs/009 contracts/ui.md).
+const AGENT_LABELS = { meta_review: 'Meta-review' };
+const agentLabel = (a) => AGENT_LABELS[a] || a.charAt(0).toUpperCase() + a.slice(1);
+const priceText = (m) => (m.price_known ? 'price known' : 'price unknown');
+
+function modelsFieldset(models, values) {
+  const offered = models ? models.models : [];
+  const safety = 'The safety screen always uses the deployment\'s model.';
+  if (!offered.length) {
+    return h('fieldset', null, h('legend', null, 'Models'),
+      h('p', null, `Every agent uses the deployment's default models. ${safety}`));
+  }
+  const selector = ({ agent, default_label: label }) => {
+    const name = `model.${agent}`;
+    const id = `model-${agent}`;
+    return h('div', { class: 'field' }, h('label', { for: id }, agentLabel(agent)),
+      h('select', { id, name },
+        h('option', { value: '' }, `Deployment default (${label})`),
+        offered.map((m) => h('option', { value: m.name, selected: values[name] === m.name || undefined },
+          `${m.name} (${m.label})${m.price_known ? '' : ', price unknown'}`))));
+  };
+  return h('fieldset', null, h('legend', null, 'Models'),
+    h('p', null, `For this run only. ${safety}`),
+    h('div', { class: 'models' }, models.agents.map(selector)),
+    h('details', null, h('summary', null, 'What these models can do'),
+      h('ul', null, offered.map((m) => h('li', null, `${m.name} (${m.label}): ${m.capabilities}; ${priceText(m)}`)))));
+}
+
+function runModelsBlock(models) {
+  if (!models) return h('p', null, 'Models: not recorded for this run.');
+  return table('Models', ['Agent', 'Model', 'Set by'], Object.entries({ ...models.defaults, ...models.chosen }).map(([agent, name]) =>
+    h('tr', null, h('td', null, agentLabel(agent)), h('td', null, name), h('td', null, models.chosen[agent] ? 'chosen' : 'default'))));
+}
+
 // views ------------------------------------------------------------------------------------
 export function runsView({ me, runs, settings, page = 1, error = null }) {
   const p = paginate(runs, page);
@@ -233,7 +269,8 @@ export function runsView({ me, runs, settings, page = 1, error = null }) {
     h('h1', { id: 'runs-h' }, 'Runs'),
     spend ? h('p', null, `Team spend in ${spend.month}: ${usd(spend.cost_usd)} of ${usd(settings.monthly_cap_usd)} USD`,
       spend.unpriced_calls ? ` (plus ${spend.unpriced_calls} calls of unknown cost)` : '') : null,
-    h('p', null, h('a', { href: '#/new', class: 'button' }, 'New run'), ` Signed in as ${me.email} (${me.role})`),
+    h('p', null, h('a', { href: '#/new', class: 'button' }, 'New run'), ` Signed in as ${me.email} (${me.role})`,
+      me.role === 'admin' ? [' ', h('a', { href: '#/admin/models' }, 'Allowed models')] : null),
     errorBox(error),
     runs.length ? table('Runs', ['Goal', 'Owner', 'State', 'Status', 'Spend (USD)', 'Started'],
       p.items.map((m) => h('tr', { 'data-run': m.id },
@@ -244,7 +281,31 @@ export function runsView({ me, runs, settings, page = 1, error = null }) {
     pager(p.page, p.pages, '#/'));
 }
 
-export function newRunView({ settings, error = null, values = {} }) {
+// The administrator's list of models members may choose (specs/009 US2).
+export function adminModelsView({ data, error = null, notice = null, values = {} }) {
+  const ticked = (m) => (values.allowed ? values.allowed.includes(m.name) : m.allowed);
+  const stale = data.stale.length
+    ? h('p', null, `No longer offered by this deployment, and removed from the list when you save: ${data.stale.join(', ')}.`) : null;
+  return h('section', { 'aria-labelledby': 'admin-models-h' },
+    h('p', null, h('a', { href: '#/' }, 'All runs')),
+    h('h1', { id: 'admin-models-h' }, 'Allowed models'),
+    h('p', null, 'Members can choose the ticked Gemini models for the agents of a new run. Runs already started keep their models.'),
+    errorBox(error, { dismiss: true }),
+    notice ? h('p', { class: 'notice', role: 'status' }, notice) : null,
+    data.models.length ? h('form', { 'data-form': 'allowed-models' },
+      data.models.map((m) => {
+        const id = `allow-${m.name}`;
+        return h('div', { class: 'check' },
+          h('input', { type: 'checkbox', id, name: 'allowed', value: m.name, checked: ticked(m) || undefined, 'aria-describedby': `${id}-hint` }),
+          h('label', { for: id }, `${m.name} (${m.label})`),
+          h('small', { id: `${id}-hint` }, `${m.capabilities}; ${priceText(m)}`));
+      }),
+      stale,
+      h('button', { type: 'submit' }, 'Save'))
+      : [h('p', null, 'This deployment has no Gemini models. They are defined in its configuration file.'), stale]);
+}
+
+export function newRunView({ settings, models = null, error = null, values = {} }) {
   const b = settings ? settings.default_budget : {};
   const field = (id, label, input, hint) => h('div', { class: 'field' }, h('label', { for: id }, label), input, hint ? h('small', { id: `${id}-hint` }, hint) : null);
   const area = (id, rows, required) => h('textarea', { id, name: id, rows, required: required || undefined, 'aria-describedby': `${id}-hint` }, values[id] || '');
@@ -262,6 +323,7 @@ export function newRunView({ settings, error = null, values = {} }) {
         field('cost', 'Cost limit (USD)', number('cost', '0.01')),
         field('hours', 'Time limit (hours)', number('hours', '0.5')),
         field('iterations', 'Iterations', number('iterations', '1'))),
+      modelsFieldset(models, values),
       h('button', { type: 'submit' }, 'Start run')));
 }
 
@@ -318,9 +380,10 @@ export function runView({ me, detail, rows = [], sources = [], overview = null, 
         h('a', { href: `/api/runs/${encodeURIComponent(m.id)}/export?format=md`, download: '' }, 'Markdown'), ' ',
         h('a', { href: `/api/runs/${encodeURIComponent(m.id)}/export?format=json`, download: '' }, 'JSON')) : null,
       s ? h('a', { href: `${runHref(m.id)}/tournament` }, 'Tournament') : null),
-    h('details', null, h('summary', null, 'Goal and budget'),
+    h('details', null, h('summary', null, 'Goal, budget and models'),
       h('p', null, m.goal_text), h('p', null, `Budget (${m.budget_source}): ${budgetText(m.budget)}`),
-      h('p', null, `Spend: ${usd(m.spend_usd)} USD, ${m.tokens} tokens`, m.unpriced_calls ? `, ${m.unpriced_calls} calls of unknown cost` : '')),
+      h('p', null, `Spend: ${usd(m.spend_usd)} USD, ${m.tokens} tokens`, m.unpriced_calls ? `, ${m.unpriced_calls} calls of unknown cost` : ''),
+      runModelsBlock(m.models)),
     s ? [
       overviewSection(m, overview, rows, sourceMap(sources)),
       h('h2', null, 'Progress'),
@@ -445,12 +508,13 @@ function decode(part) {
   }
 }
 
-// The view a URL hash names: #/, #/new, #/runs/ID, #/runs/ID/tournament, #/runs/ID/h/HID.
+// The view a URL hash names: #/, #/new, #/admin/models, #/runs/ID, #/runs/ID/tournament, #/runs/ID/h/HID.
 export function parseRoute(hash) {
   const [path, query] = (hash.slice(1) || '/').split('?');
   const page = Math.max(1, Math.floor(Number(new URLSearchParams(query || '').get('page'))) || 1);
   const parts = path.split('/').filter(Boolean).map(decode);
   if (parts[0] === 'new') return { view: 'new' };
+  if (parts[0] === 'admin' && parts[1] === 'models') return { view: 'admin-models' };
   if (parts[0] === 'runs' && parts[1]) {
     if (parts[2] === 'h' && parts[3]) return { view: 'hypothesis', id: parts[1], hid: parts[3] };
     if (parts[2] === 'tournament') return { view: 'tournament', id: parts[1], page };
