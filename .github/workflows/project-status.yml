@@ -1,0 +1,58 @@
+name: Project status
+
+# Keeps the Status of this repository's issues on the GitHub Project board current, from the pull
+# requests that link them: Specifying for a spec pull request, In progress for a draft, In review
+# once ready, Verification once merged. Ready and Done stay manual. The rules are in
+# scripts/project_status.py; setup (token, variables) is in docs/development.md, "Project board
+# status". Not a required check: a failure here never blocks a merge.
+#
+# pull_request_target, not pull_request: the job runs the default branch's copy of this workflow
+# and script, never the pull request's, so a pull request cannot change the code that holds
+# PROJECT_TOKEN, and pull requests from forks are handled too. For that to stay safe, this job
+# must never check out, install or run anything from the pull request. The pull request's
+# description is read from the event payload as data only.
+on:
+  pull_request_target:
+    types: [opened, reopened, edited, ready_for_review, converted_to_draft, closed]
+  issues:
+    types: [assigned]
+
+# The workflow token only reads the repository (to check out the script). The board is updated
+# with PROJECT_TOKEN, a separate token with access to the project.
+permissions:
+  contents: read
+
+# One run at a time per pull request or issue, so two quick events (ready, then back to draft)
+# cannot finish out of order. A newer pending run replaces an older pending one, which is what we
+# want: the latest event wins.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  update-status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The default branch only (the pull_request_target default), and only the script.
+      - name: Check out the script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/project_status.py
+          sparse-checkout-cone-mode: false
+
+      - name: Update the project board
+        env:
+          PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+          PROJECT_NUMBER: ${{ vars.PROJECT_NUMBER }}
+          PROJECT_OWNER: ${{ vars.PROJECT_OWNER }}
+          PROJECT_STATUS_FIELD: ${{ vars.PROJECT_STATUS_FIELD }}
+          PROJECT_STATUS_SPECIFYING: ${{ vars.PROJECT_STATUS_SPECIFYING }}
+          PROJECT_STATUS_READY: ${{ vars.PROJECT_STATUS_READY }}
+          PROJECT_STATUS_IN_PROGRESS: ${{ vars.PROJECT_STATUS_IN_PROGRESS }}
+          PROJECT_STATUS_IN_REVIEW: ${{ vars.PROJECT_STATUS_IN_REVIEW }}
+          PROJECT_STATUS_VERIFICATION: ${{ vars.PROJECT_STATUS_VERIFICATION }}
+          PROJECT_STATUS_DONE: ${{ vars.PROJECT_STATUS_DONE }}
+        run: python3 scripts/project_status.py

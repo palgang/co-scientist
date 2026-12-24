@@ -245,11 +245,12 @@ each in its own job, plus a `summary` job that puts their results in one table:
 - **Code owners.** A pull request can weaken a check in the same change that the check runs
   on, since `pull_request` workflows run the pull request's own copy of the workflow and
   scripts. [`.github/CODEOWNERS`](../.github/CODEOWNERS) therefore names an owner for
-  `.github/workflows/`, `.github/security/`, `.github/dependabot.yml`, `CODEOWNERS` itself and
-  `scripts/security_report.py`, so GitHub asks the owner to review every pull request that
-  touches them (from Dependabot, Claude or anyone else). The ruleset on `main` does not require
-  code owner approval, so this does not block a merge; adding that rule would also stop the
-  owner from merging their own pull requests to these files without a second reviewer.
+  `.github/workflows/`, `.github/security/`, `.github/dependabot.yml`, `CODEOWNERS` itself,
+  `scripts/security_report.py` and `scripts/project_status.py`, so GitHub asks the owner to
+  review every pull request that touches them (from Dependabot, Claude or anyone else). The
+  ruleset on `main` does not require code owner approval, so this does not block a merge;
+  adding that rule would also stop the owner from merging their own pull requests to these
+  files without a second reviewer.
 
 ### Reading the results
 
@@ -478,3 +479,68 @@ are not required checks and are separate from `check`, which stays offline. `sec
 described under [Security checks](#security-checks). Pull requests opened by
 Dependabot don't receive repository secrets, so the review job is expected to fail on them; that
 doesn't block merging, and `check` still runs normally.
+`project-status.yml` keeps the project board current; see
+[Project board status](#project-board-status).
+
+## Project board status
+
+[`.github/workflows/project-status.yml`](../.github/workflows/project-status.yml) moves this
+repository's issues on the owner's GitHub Project (Projects v2) board, using the pull requests
+that link them. [`scripts/project_status.py`](../scripts/project_status.py) holds the rules
+(its docstring is the full list):
+
+| Event | Linked issues move to |
+| --- | --- |
+| Spec pull request (changes only `specs/`) opened, edited, ready or back to draft | Specifying |
+| Other pull request opened or converted as a draft | In progress |
+| Other pull request opened or marked ready for review | In review |
+| Other pull request merged | Verification (`Closes #N`), In progress (`Part of #N`) |
+| Issue assigned, from no status or Ready | In progress |
+
+- **Linking.** A pull request links an issue in its description with a closing keyword
+  (`Closes #44`, `Fixes #44`, `Resolves #44`) or a reference keyword (`Part of #44`,
+  `Refs #44`, `Related to #44`, `See also #44`), as the pull request template's **Related
+  issue** line does. A bare `#44` does not link. When the description of an open pull request is
+  edited, only the issues it newly links move; rewording a link (say `Closes` to `Part of`)
+  moves nothing, so an edit does not undo a manual move. An issue that is not on the board yet
+  is added.
+- **Manual columns.** Ready (the spec is accepted) and Done (the issue is accepted) are never
+  set by the workflow, and an issue in Done is never moved. A merged spec pull request, a pull
+  request closed without merging, and closing an issue change nothing.
+- **Not a required check.** A failed run never blocks a merge. Without `PROJECT_TOKEN` the job
+  passes with a warning and changes nothing (as on forks without the secret).
+- **Hardening.** It runs on `pull_request_target`, so it always runs the default branch's copy
+  of the workflow and script, never a pull request's: a pull request cannot change the code that
+  holds the token. The job checks out only `scripts/project_status.py` from the default branch,
+  reads the pull request's description from the event payload as data, and must never check out
+  or run pull request code. The workflow token is read-only (`contents: read`); actions are
+  pinned to full commit SHAs. Its only network access is the GitHub GraphQL API. `CODEOWNERS`
+  covers the workflow and the script.
+
+### Setting it up
+
+1. **Create the token.** A classic personal access token
+   (Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new
+   token (classic)) with the **`project`** scope only, no expiry longer than you are willing to
+   rotate. The repository is public, so no `repo` scope is needed to read its issues and pull
+   requests. Fine-grained tokens are not documented to work with Projects owned by a user
+   account; use one only if you have checked that it can read and write the board.
+2. **Save it as a repository secret** named `PROJECT_TOKEN`: repository Settings → Secrets and
+   variables → Actions → Secrets → New repository secret.
+3. **Set the project number** as a repository variable named `PROJECT_NUMBER` (same page, the
+   Variables tab): the `N` in `https://github.com/users/<owner>/projects/N`.
+4. **Turn off the board's own Done workflows.** On the project, open ⋯ → Workflows and disable
+   **Item closed** and **Pull request merged**. Both are on by default and set Done, which would
+   skip Verification as soon as a `Closes #N` pull request merges. **Auto-add to project** can
+   stay on, or off: the workflow adds the issues it moves.
+
+Optional variables, all on the same Variables tab, for a board that differs from the defaults:
+`PROJECT_OWNER` (default: the repository owner), `PROJECT_STATUS_FIELD` (default `Status`), and
+the option names `PROJECT_STATUS_SPECIFYING`, `PROJECT_STATUS_READY`,
+`PROJECT_STATUS_IN_PROGRESS`, `PROJECT_STATUS_IN_REVIEW`, `PROJECT_STATUS_VERIFICATION` and
+`PROJECT_STATUS_DONE` (defaults `Specifying`, `Ready`, `In progress`, `In review`,
+`Verification`, `Done`). Names match ignoring case and any emoji in front. If the board lacks
+one of the four options the workflow sets, the run fails and its log lists the options it found.
+
+To check the setup, open a draft pull request whose description says `Part of #N` for a test
+issue, and read the **Update the project board** step's log in the Actions tab.
