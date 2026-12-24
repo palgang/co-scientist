@@ -52,10 +52,14 @@ class GenerationAgent:
             system, "Propose the hypotheses now.", GenerationOutput, tools, executors
         )
         ctx.collector.add_all(result.sources)
+        drafts = [
+            (draft, *ctx.collector.resolve(draft.citations))
+            for draft in result.value.hypotheses[: max(count, 1) * 2]
+        ]
+        await ctx.verify_citations([sid for _, resolved, _ in drafts for sid in resolved])
         notes = list(ctx.notes)
         hypotheses: list[Hypothesis] = []
-        for draft in result.value.hypotheses[: max(count, 1) * 2]:
-            resolved, dropped = ctx.collector.resolve(draft.citations)
+        for draft, resolved, dropped in drafts:
             if dropped:
                 notes.append(f"dropped {len(dropped)} unretrieved citation(s) from '{draft.title}'")
             hypotheses.append(

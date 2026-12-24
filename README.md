@@ -112,8 +112,18 @@ model = "local-llama"
 
 Ready-made files are in [`examples/config/`](examples/config/) (mixed hosted/on-prem, a fully
 air-gapped setup, and Vertex AI on Google Cloud), and [`docs/models.md`](docs/models.md) explains
-providers, capability fallbacks, cost reporting, and using Vertex AI as the model gateway with an
-optional EU region policy.
+providers, capability fallbacks, literature sources, cost reporting, and using Vertex AI as the
+model gateway with an optional EU region policy.
+
+Agents search the scholarly literature first: Europe PMC, OpenAlex and arXiv. Only when a search
+finds nothing, and the agent's model has built-in web search, may it search the web for the rest
+of that step; the run's event log says when it did. Every source is labelled peer-reviewed,
+preprint, web page or local document, and retracted work is marked RETRACTED. A cited source with
+a DOI is checked against Crossref (verified, title mismatch or not found). Full and deep reviews
+rate the evidence as strong, moderate, weak or none, weighing peer-reviewed work above preprints
+and web pages. `hypotheses show`, the export and the web UI show all of it. The `[literature]`
+settings, including the old web-search-first behaviour (`source = "builtin"`), are in
+[`docs/models.md`](docs/models.md#literature-sources).
 
 ## Team deployment on Google Cloud
 
@@ -151,7 +161,8 @@ costs at rest and teardown are in [`deploy/gcp/README.md`](deploy/gcp/README.md)
 - **Supervisor** turns the goal into a run configuration (criteria, budget, models) and drives agent
   tasks through a persisted queue with bounded concurrency; runs resume after an interruption.
 - **Generation** proposes hypotheses by literature exploration and simulated debate.
-- **Reflection** peer-reviews each one for correctness, novelty, quality, testability and safety.
+- **Reflection** peer-reviews each one for correctness, novelty, quality, testability and safety,
+  and rates how strong its literature evidence is.
 - **Ranking** runs an Elo tournament: single-turn comparisons, and multi-turn debates at the top.
 - **Proximity** clusters the hypotheses by similarity, so near-duplicates do not crowd the
   tournament and the overview can report distinct directions. Closeness is measured by embeddings

@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
+from co_scientist.literature.credibility import (
+    classify_url,
+    doi_from_url,
+    normalize_doi,
+    type_label,
+)
 from co_scientist.models.run import LiteratureSettings, LiteratureSourceKind
 from co_scientist.models.telemetry import SourceRecord
-from co_scientist.providers.base import LiteratureSource, SourceRef, ToolSpec
+from co_scientist.providers.base import CitationVerifier, LiteratureSource, SourceRef, ToolSpec
 from co_scientist.providers.tool_loop import ToolExecutor
 
 BUILTIN_TOOLS = [
@@ -22,13 +29,23 @@ def build_source(
     if kind == LiteratureSourceKind.SCHOLARLY_API:
         from co_scientist.literature.scholarly_api import ScholarlyApiSource
 
-        return ScholarlyApiSource()
+        # The key is read from the environment and never stored (specs/007 FR-013).
+        return ScholarlyApiSource(openalex_api_key=os.environ.get(settings.openalex_api_key_env))
     if kind == LiteratureSourceKind.LOCAL_CORPUS:
         from co_scientist.literature.local_corpus import LocalCorpusSource
 
         assert settings.corpus_dir is not None
         return LocalCorpusSource(settings.corpus_dir)
     return None
+
+
+def build_verifier(settings: LiteratureSettings) -> CitationVerifier | None:
+    """The run's DOI checker, or None when DOI checks are off (specs/007 FR-012)."""
+    if not settings.checks_dois:
+        return None
+    from co_scientist.literature.crossref import CrossrefVerifier
+
+    return CrossrefVerifier(contact_email=settings.contact_email)
 
 
 class SourceCollector:
@@ -47,7 +64,15 @@ class SourceCollector:
                 record.excerpt = ref.excerpt
             return record
         record = SourceRecord(
-            run_id=self.run_id, url=ref.url, title=ref.title, excerpt=ref.excerpt[:4000]
+            run_id=self.run_id,
+            url=ref.url,
+            title=ref.title,
+            excerpt=ref.excerpt[:4000],
+            # specs/007: the source's own label, else one from its address (research.md R3).
+            kind=ref.kind or classify_url(ref.url),
+            retracted=ref.retracted,
+            doi=normalize_doi(ref.doi) or doi_from_url(ref.url),
+            retrieved_from=ref.retrieved_from,
         )
         self.records[record.id] = record
         self._by_url[ref.url] = record.id
@@ -85,14 +110,22 @@ class SourceCollector:
         if not shown:
             return "(no sources retrieved)"
         return "\n\n".join(
-            f"[{r.id}] {r.title or r.url}\nURL: {r.url}\n{r.excerpt[:1500]}" for r in shown
+            f"[{r.id}] {r.title or r.url}\nType: {type_label(r)}\nURL: {r.url}\n{r.excerpt[:1500]}"
+            for r in shown
         )
 
 
 def _hits_json(records: list[SourceRecord]) -> str:
     return json.dumps(
         [
-            {"source_id": r.id, "title": r.title, "url": r.url, "excerpt": r.excerpt[:1500]}
+            {
+                "source_id": r.id,
+                "title": r.title,
+                "url": r.url,
+                "type": r.kind.value,
+                "retracted": r.retracted,
+                "excerpt": r.excerpt[:1500],
+            }
             for r in records
         ]
     )

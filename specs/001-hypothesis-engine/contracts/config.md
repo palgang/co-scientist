@@ -67,6 +67,10 @@ model = "local-llama"
 source = "builtin"                    # builtin | scholarly_api | local_corpus | none
 ```
 
+Since specs/007 the default `source` is `scholarly_api`, the fallback follows from the source, and
+`verify_dois`, `contact_email` and `openalex_api_key_env` are added; see
+[specs/007 contracts/config.md](../../007-credible-literature-sources/contracts/config.md).
+
 ## Example: fully on-premises (air-gapped)
 
 ```toml

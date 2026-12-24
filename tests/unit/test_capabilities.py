@@ -4,7 +4,7 @@ from co_scientist.config import ConfigError, parse_config
 from co_scientist.models.base import AgentName
 from co_scientist.models.goal import ResearchGoal
 from co_scientist.models.model_config import SimilarityMethod
-from co_scientist.models.run import Budget
+from co_scientist.models.run import Budget, LiteratureSourceKind
 from co_scientist.providers.registry import (
     CapabilityError,
     LiteratureMode,
@@ -31,16 +31,19 @@ LOCAL_NO_TOOLS = {
 
 
 def test_claude_uses_native_output_and_builtin_search() -> None:
-    plans = check_capabilities(config_for({"c": CLAUDE}, {"default": "c"}))
+    plans = check_capabilities(config_for({"c": CLAUDE}, {"default": "c"}, {"source": "builtin"}))
     gen = plans[AgentName.GENERATION]
     assert gen.structured == StructuredMode.NATIVE
     assert gen.literature == LiteratureMode.BUILTIN
+    assert not gen.web_fallback
     assert plans[AgentName.RANKING].literature == LiteratureMode.NONE
     assert plans[AgentName.RANKING].debate
 
 
 def test_local_model_falls_back_to_client_tools() -> None:
-    plans = check_capabilities(config_for({"l": LOCAL_TOOLS}, {"default": "l"}))
+    plans = check_capabilities(
+        config_for({"l": LOCAL_TOOLS}, {"default": "l"}, {"source": "builtin"})
+    )
     gen = plans[AgentName.GENERATION]
     assert gen.structured == StructuredMode.JSON_MODE
     assert gen.literature == LiteratureMode.CLIENT_TOOLS
@@ -129,3 +132,38 @@ def test_embeddings_by_name_without_a_profile_is_refused() -> None:
 def test_an_unknown_similarity_method_is_refused() -> None:
     with pytest.raises(ConfigError, match="is not a method"):
         config_for({"c": CLAUDE}, {"default": "c", "similarity": "vibes"})
+
+
+LITERATURE_AGENTS = (AgentName.GENERATION, AgentName.REFLECTION, AgentName.EVOLUTION)
+
+
+def test_default_is_scholarly_with_web_fallback_for_models_with_search() -> None:
+    """specs/007 FR-001, FR-002, FR-018."""
+    plans = check_capabilities(config_for({"c": CLAUDE}, {"default": "c"}))
+    for agent in LITERATURE_AGENTS:
+        plan = plans[agent]
+        assert plan.literature_source == LiteratureSourceKind.SCHOLARLY_API
+        assert plan.literature == LiteratureMode.CLIENT_TOOLS
+        assert plan.web_fallback
+        assert "web search fallback when scholarly search finds nothing" in plan.notes
+    assert not plans[AgentName.RANKING].web_fallback
+
+
+def test_web_fallback_unavailable_is_a_note_not_a_problem() -> None:
+    """specs/007 FR-003."""
+    plans = check_capabilities(config_for({"l": LOCAL_TOOLS}, {"default": "l"}))
+    gen = plans[AgentName.GENERATION]
+    assert gen.literature_source == LiteratureSourceKind.SCHOLARLY_API
+    assert not gen.web_fallback
+    assert not gen.problems
+    assert "web search fallback unavailable: model has no built-in web search" in gen.notes
+
+
+def test_local_corpus_gets_no_web_fallback_unless_configured(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    corpus = {"source": "local_corpus", "corpus_dir": str(tmp_path)}
+    plans = check_capabilities(config_for({"c": CLAUDE}, {"default": "c"}, corpus))
+    assert not plans[AgentName.GENERATION].web_fallback
+    plans = check_capabilities(
+        config_for({"c": CLAUDE}, {"default": "c"}, {**corpus, "fallback": "builtin"})
+    )
+    assert plans[AgentName.GENERATION].web_fallback

@@ -90,7 +90,12 @@ def test_models_list(tmp_path: Path) -> None:
     assert agents["generation"]["profile"] == "opus"
     assert agents["ranking"]["profile"] == "local"
     assert agents["ranking"]["structured_output"] == "json_mode"
-    assert agents["generation"]["literature"] == "builtin"
+    # specs/007: scholarly APIs by default, with web search as the run-time fallback.
+    assert agents["generation"]["literature"] == "client_tools"
+    assert agents["generation"]["literature_source"] == "scholarly_api"
+    assert agents["generation"]["web_fallback"] == "available"
+    assert agents["ranking"]["literature_source"] == "none"
+    assert agents["ranking"]["web_fallback"] is None
     # With no embedding profile, `auto` resolves to TF-IDF and costs no model calls.
     assert data["similarity"] == "auto"
     assert agents["proximity"]["similarity"] == "tf_idf"

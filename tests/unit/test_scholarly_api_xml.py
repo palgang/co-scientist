@@ -41,7 +41,7 @@ def _source(arxiv_body: str, pmc_ok: bool = True) -> ScholarlyApiSource:
         if not pmc_ok:
             return httpx.Response(503)
         return httpx.Response(
-            200, json={"resultList": {"result": [{"doi": "10.1/x", "title": "Paper"}]}}
+            200, json={"resultList": {"result": [{"doi": "10.1234/x", "title": "Paper"}]}}
         )
 
     return ScholarlyApiSource(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
@@ -62,4 +62,4 @@ async def test_arxiv_response_with_entities_is_refused(body: str) -> None:
 
 async def test_refused_arxiv_response_leaves_other_sources_usable() -> None:
     hits = await _source(ENTITY).search("hypothesis", 2)
-    assert [h.url for h in hits] == ["https://doi.org/10.1/x"]
+    assert [h.url for h in hits] == ["https://doi.org/10.1234/x"]
