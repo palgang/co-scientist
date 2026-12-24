@@ -10,6 +10,8 @@ from co_scientist.models.hypothesis import Hypothesis, HypothesisStatus, Provena
 from co_scientist.models.telemetry import AgentTask
 
 METHODS = {"literature_exploration": "generation_literature", "debate": "generation_debate"}
+# Debate does not ask for a search, so it has no search-off version (specs/008).
+SEARCH_OFF_PROMPTS = {"generation_literature": "generation_literature_off"}
 
 
 class HypothesisDraft(BaseModel):
@@ -30,7 +32,10 @@ class GenerationAgent:
         if method not in METHODS:
             raise ValueError(f"unknown generation method {method!r}")
         count = int(task.payload.get("count", 3))
-        prompt = load_prompt(METHODS[method])
+        name = METHODS[method]
+        if not ctx.searches:
+            name = SEARCH_OFF_PROMPTS.get(name, name)
+        prompt = load_prompt(name)
         existing = [
             h
             for h in ctx.memory.list(Hypothesis, run_id=ctx.run.id)

@@ -114,6 +114,11 @@ class LiteratureSettings(BaseModel):
             return self.verify_dois
         return bool({self.source, self.effective_fallback} & NETWORK_SOURCES)
 
+    def off(self) -> LiteratureSettings:
+        """These settings with search, its fallback and DOI checks off (specs/008 FR-002)."""
+        none = LiteratureSourceKind.NONE
+        return self.model_copy(update={"source": none, "fallback": none, "verify_dois": False})
+
     @model_validator(mode="after")
     def _corpus_needs_dir(self) -> LiteratureSettings:
         uses_corpus = LiteratureSourceKind.LOCAL_CORPUS in (self.source, self.fallback)

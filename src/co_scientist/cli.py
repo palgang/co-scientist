@@ -420,6 +420,13 @@ def run_plan(
         list[str] | None, typer.Option(help="AGENT=PROFILE override (repeatable).")
     ] = None,
     default_model: Annotated[str | None, typer.Option(help="Default model profile.")] = None,
+    no_literature: Annotated[
+        bool,
+        typer.Option(
+            "--no-literature",
+            help="Search no literature or web in this run; use the models' own knowledge.",
+        ),
+    ] = False,
 ) -> None:
     """Draft a run configuration for review."""
     ws = open_workspace()
@@ -428,6 +435,8 @@ def run_plan(
         config = apply_overrides(ws.config, model, default_model)
     except ConfigError as exc:
         fail(str(exc))
+    if no_literature:
+        config.literature = config.literature.off()
 
     async def plan() -> Run:
         goal = ws.memory.get(ResearchGoal, goal_id)

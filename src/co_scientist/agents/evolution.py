@@ -59,6 +59,13 @@ STRATEGIES = {**SINGLE_PARENT, **MULTI_PARENT}
 
 LITERATURE_STRATEGIES = {Strategy.GROUNDING}
 
+# Replaces the grounding instruction when the run does not search (specs/008 FR-003).
+GROUNDING_SEARCH_OFF = (
+    "Strengthen the evidence. Check each step of the mechanism against what you know supports or "
+    "undermines it, fix what that knowledge contradicts, and make every claim one a reviewer can "
+    "check."
+)
+
 
 class EvolvedDraft(BaseModel):
     title: str
@@ -82,9 +89,9 @@ class EvolutionAgent:
             raise ValueError("evolution needs at least one existing parent hypothesis")
         if strategy in MULTI_PARENT and len(parents) < 2:
             raise ValueError(f"strategy {strategy.value!r} needs at least two parents")
-        prompt = load_prompt(
-            "evolution_combine" if strategy in MULTI_PARENT else "evolution_improve"
-        )
+        search_off = strategy in LITERATURE_STRATEGIES and not ctx.searches
+        name = "evolution_combine" if strategy in MULTI_PARENT else "evolution_improve"
+        prompt = load_prompt(f"{name}_off" if search_off else name)
         reviews = [
             r for r in ctx.memory.list(Review, run_id=ctx.run.id) if r.hypothesis_id in parent_ids
         ]
@@ -125,7 +132,7 @@ class EvolutionAgent:
             criteria=ctx.criteria,
             feedback=ctx.feedback_block,
             strategy=strategy.value,
-            strategy_instruction=STRATEGIES[strategy],
+            strategy_instruction=GROUNDING_SEARCH_OFF if search_off else STRATEGIES[strategy],
             parents="\n\n".join(f"[{p.id}]\n{p.render()}" for p in parents),
             reviews=reviews_text,
             sources=sources_block,

@@ -123,7 +123,8 @@ a DOI is checked against Crossref (verified, title mismatch or not found). Full 
 rate the evidence as strong, moderate, weak or none, weighing peer-reviewed work above preprints
 and web pages. `hypotheses show`, the export and the web UI show all of it. The `[literature]`
 settings, including the old web-search-first behaviour (`source = "builtin"`), are in
-[`docs/models.md`](docs/models.md#literature-sources).
+[`docs/models.md`](docs/models.md#literature-sources). `run plan --no-literature` turns the search
+off for one run, which then works only from the models' own knowledge and cites nothing.
 
 ## Team deployment on Google Cloud
 

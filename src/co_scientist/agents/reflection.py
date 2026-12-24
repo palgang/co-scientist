@@ -54,11 +54,15 @@ class ReflectionAgent:
         if kind not in PROMPTS:
             raise ValueError(f"review kind {kind.value!r} is not supported yet")
         hypothesis = ctx.memory.get(Hypothesis, str(task.payload["hypothesis_id"]))
-        prompt = load_prompt(PROMPTS[kind])
+        grounded = kind in GROUNDED_KINDS and ctx.searches
+        name = PROMPTS[kind]
+        if kind in GROUNDED_KINDS and not grounded:
+            name += "_off"  # specs/008: no search, so no evidence strength either
+        prompt = load_prompt(name)
         tools: list = []  # type: ignore[type-arg]
         executors: dict = {}  # type: ignore[type-arg]
         sources_block = ""
-        if kind in GROUNDED_KINDS:
+        if grounded:
             tools, executors, sources_block = await ctx.literature_kit(
                 hypothesis.title or hypothesis.summary[:300]
             )
@@ -69,7 +73,7 @@ class ReflectionAgent:
             hypothesis=hypothesis.render(),
             sources=sources_block,
         )
-        schema = GroundedReviewOutput if kind in GROUNDED_KINDS else ReviewOutput
+        schema = GroundedReviewOutput if grounded else ReviewOutput
         result = await ctx.llm.structured(system, "Write the review now.", schema, tools, executors)
         ctx.collector.add_all(result.sources)
         out = result.value
