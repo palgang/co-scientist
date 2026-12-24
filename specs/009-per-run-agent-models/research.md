@@ -47,3 +47,14 @@
 
 - **Decision**: additive optional fields, `schema_version` stays 1.
 - **Rationale**: old records load with defaults. Older code ignores the fields, so a rollback keeps working but drops choices and the allow-list when it rewrites a record; this is documented.
+
+## R9. The Gemini catalogue
+
+- **Decision**: a data file in the package lists the models. `model_choice` turns an entry into a profile using the project of a configured Vertex profile, and adds it to a run only when chosen.
+- **Rationale**: models stay configuration, not code. No new network access or permission. Adding every entry to every run would raise the budget reserve (it uses the dearest profile) and make a region policy refuse runs because of models they do not use.
+- **Alternatives**: asking Vertex for its model list (a new API call and permission, and it does not say which models the project may call or where); a longer example configuration (every deployment would have to copy it).
+- **Sources, 2026-12-24**: Google's model, lifecycle and location pages, read through search excerpts because the hosts were not reachable from the development environment; Google's Vertex pricing page, read directly; model IDs, limits and prices compared with LiteLLM 1.115.0's published model data.
+- **Locations**: the documentation gives `global`, `us` and `eu` for the 3.6 to 3.8 Flash and Gemini 4 models, `global` only for 3.1 Pro Preview, and `global` and `us` for Helium. `eu` for 3.5 Flash, 3.5 Flash-Lite and 3.1 Flash-Lite comes from a third-party catalogue. 3 Flash Preview is `global`, as in `examples/config/vertex-eu.toml`.
+- **Left out**: 2.0 and 2.5 models (retired by October 2026); Titanium (priced, but no published model ID); cyber, image, video, live, speech, embedding, robotics and computer-use models.
+- **Prices**: 3.6 to 3.8 Flash use the price from January 2027, and 3.1 Pro Preview the rate for prompts over 200,000 tokens, so estimates err high.
+- **Not verified**: a live call to each model. That needs credentials and spends money.

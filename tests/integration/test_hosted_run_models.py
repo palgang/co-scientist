@@ -104,6 +104,24 @@ async def test_the_models_survive_a_new_worker_and_a_changed_deployment(
     assert flash == {"google/gemini-2.5-flash"}, "the redefined profile must not take over"
 
 
+async def test_a_catalogue_model_runs_like_a_configured_one(team: Team, tmp_path: Path) -> None:
+    """US6: chosen by ID, kept with the run, and no unused catalogue model in its record."""
+    choice = CHOICE.model_copy(update={"chosen": {"generation": "gemini-4-neon"}})
+    meta = new_run(team, choice, iterations=2)
+    ticks = itertools.count(step=1000.0)
+    first = await worker(
+        team, tmp_path / "w1", config(), clock=lambda: next(ticks), segment_seconds=60
+    ).run_segment(meta.id)
+    assert first.state == HostedState.BETWEEN_SEGMENTS, first.status_message
+    second = await worker(team, tmp_path / "w2", config()).run_segment(meta.id)
+    assert second.state == HostedState.COMPLETED, second.status_message
+    made = [c for c in calls(team, second, tmp_path / "r") if c.agent == AgentName.GENERATION]
+    assert {c.requested_model for c in made} == {"google/gemini-4-neon"}
+    memory = SnapshotCache(team.store, tmp_path / "r").memory(meta.id)
+    assert memory is not None and second.run_id is not None
+    assert set(memory.get(Run, second.run_id).config.profiles) == {*MODELS, "gemini-4-neon"}
+
+
 async def test_defaults_are_those_recorded_when_the_run_was_submitted(
     team: Team, tmp_path: Path
 ) -> None:

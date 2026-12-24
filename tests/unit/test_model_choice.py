@@ -58,7 +58,9 @@ def test_every_agent_but_safety_is_assignable() -> None:
 
 
 def test_only_gemini_chat_profiles_are_eligible() -> None:
-    assert sorted(model_choice.eligible(config())) == ["flash", "pro", "tiny"]
+    eligible = model_choice.eligible(config())  # the catalogue: test_gemini_catalogue.py
+    assert set(eligible) & set(MODELS) == {"flash", "pro", "tiny"}
+    assert all(model_choice.is_gemini(p) for p in eligible.values())
 
 
 def test_selectable_ignores_allowed_names_the_deployment_does_not_offer() -> None:

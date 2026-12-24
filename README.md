@@ -157,7 +157,8 @@ name reads "Unlabelled direction N".
 
 A member can choose a Gemini model for each agent of a new run; agents left alone use the
 deployment's default, and the run keeps its models until it ends. An administrator decides which
-models are offered, on the "Allowed models" screen; until then runs use the defaults. The safety
+models are offered, on the "Allowed models" screen, which lists the current Gemini models without
+any extra configuration; until then runs use the defaults. The safety
 screen always uses the deployment's model. See
 [`docs/models.md`](docs/models.md#choosing-models-for-one-run).
 

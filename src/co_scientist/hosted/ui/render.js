@@ -230,6 +230,7 @@ function provenanceBlock(p) {
 // Per-run models (specs/009 contracts/ui.md).
 const AGENT_LABELS = { meta_review: 'Meta-review' };
 const agentLabel = (a) => AGENT_LABELS[a] || a.charAt(0).toUpperCase() + a.slice(1);
+const modelText = (m) => (m.name === m.label ? m.name : `${m.name} (${m.label})`);
 const priceText = (m) => (m.price_known ? 'price known' : 'price unknown');
 
 function modelsFieldset(models, values) {
@@ -246,13 +247,13 @@ function modelsFieldset(models, values) {
       h('select', { id, name },
         h('option', { value: '' }, `Deployment default (${label})`),
         offered.map((m) => h('option', { value: m.name, selected: values[name] === m.name || undefined },
-          `${m.name} (${m.label})${m.price_known ? '' : ', price unknown'}`))));
+          `${modelText(m)}${m.price_known ? '' : ', price unknown'}`))));
   };
   return h('fieldset', null, h('legend', null, 'Models'),
     h('p', null, `For this run only. ${safety}`),
     h('div', { class: 'models' }, models.agents.map(selector)),
     h('details', null, h('summary', null, 'What these models can do'),
-      h('ul', null, offered.map((m) => h('li', null, `${m.name} (${m.label}): ${m.capabilities}; ${priceText(m)}`)))));
+      h('ul', null, offered.map((m) => h('li', null, `${modelText(m)}: ${m.capabilities}; ${priceText(m)}`)))));
 }
 
 function runModelsBlock(models) {
@@ -286,10 +287,12 @@ export function adminModelsView({ data, error = null, notice = null, values = {}
   const ticked = (m) => (values.allowed ? values.allowed.includes(m.name) : m.allowed);
   const stale = data.stale.length
     ? h('p', null, `No longer offered by this deployment, and removed from the list when you save: ${data.stale.join(', ')}.`) : null;
+  const refused = data.outside_policy.length
+    ? h('p', null, `Not offered, because the deployment's region policy refuses models processed outside the EU: ${data.outside_policy.join(', ')}.`) : null;
   return h('section', { 'aria-labelledby': 'admin-models-h' },
     h('p', null, h('a', { href: '#/' }, 'All runs')),
     h('h1', { id: 'admin-models-h' }, 'Allowed models'),
-    h('p', null, 'Members can choose the ticked Gemini models for the agents of a new run. Runs already started keep their models.'),
+    h('p', null, 'Members can choose the ticked Gemini models for the agents of a new run. Runs already started keep their models. A model works only if your Google Cloud project has access to it.'),
     errorBox(error, { dismiss: true }),
     notice ? h('p', { class: 'notice', role: 'status' }, notice) : null,
     data.models.length ? h('form', { 'data-form': 'allowed-models' },
@@ -297,12 +300,14 @@ export function adminModelsView({ data, error = null, notice = null, values = {}
         const id = `allow-${m.name}`;
         return h('div', { class: 'check' },
           h('input', { type: 'checkbox', id, name: 'allowed', value: m.name, checked: ticked(m) || undefined, 'aria-describedby': `${id}-hint` }),
-          h('label', { for: id }, `${m.name} (${m.label})`),
+          h('label', { for: id }, modelText(m)),
           h('small', { id: `${id}-hint` }, `${m.capabilities}; ${priceText(m)}`));
       }),
+      refused,
       stale,
+      h('button', { type: 'button', 'data-tick-all': 'allowed' }, 'Tick all'), ' ',
       h('button', { type: 'submit' }, 'Save'))
-      : [h('p', null, 'This deployment has no Gemini models. They are defined in its configuration file.'), stale]);
+      : [h('p', null, 'This deployment has no Gemini models. They need a Vertex AI or Gemini profile in its configuration file.'), refused, stale]);
 }
 
 export function newRunView({ settings, models = null, error = null, values = {} }) {

@@ -227,6 +227,14 @@ document.addEventListener('submit', async (ev) => {
   }
 });
 
+document.addEventListener('click', (ev) => {
+  const button = ev.target.closest('button[data-tick-all]');
+  if (!button) return;
+  for (const box of button.form.elements) {
+    if (box.name === button.dataset.tickAll) box.checked = true;
+  }
+});
+
 document.addEventListener('click', async (ev) => {
   const button = ev.target.closest('button[data-action]');
   if (!button) return;

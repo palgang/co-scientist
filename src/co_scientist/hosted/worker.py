@@ -233,19 +233,20 @@ class Worker:
         recorded = seg.meta.models
         if recorded is None:
             return self.config
+        config = model_choice.with_catalogue(self.config, recorded.chosen.values())
         models: dict[str, str] = {}
         # Only the assignable agents: a record never decides the safety screen's model.
         for agent in model_choice.ASSIGNABLE:
             name = recorded.chosen.get(agent.value) or recorded.defaults.get(agent.value)
             if name is None or name == self.config.model_for(agent):
                 continue
-            if name not in self.config.profiles:
+            if name not in config.profiles:
                 raise ConfigError(
                     f"{agent.value}: the run's model {name!r} is no longer in the deployment's "
                     "configuration"
                 )
             models[agent.value] = name
-        return model_choice.apply(self.config, models)
+        return model_choice.apply(config, models)
 
     async def _screen_and_plan(
         self, seg: _Segment, supervisor: Supervisor, config: AppConfig

@@ -54,11 +54,8 @@ def test_the_model_routes_need_an_identity(env: ModelsEnv) -> None:
 
 def test_an_admin_sees_the_gemini_profiles_and_allows_some(env: ModelsEnv) -> None:
     before = env.call("GET", "/api/admin/models", ADMIN).json()
-    assert {m["name"]: m["allowed"] for m in before["models"]} == {
-        "flash": False,
-        "pro": False,
-        "tiny": False,
-    }
+    assert [m["name"] for m in before["models"]][:3] == ["flash", "pro", "tiny"]
+    assert not any(m["allowed"] for m in before["models"])
     assert set(before["models"][0]) == {"name", "label", "capabilities", "price_known", "allowed"}
     env.allow("pro", "flash", "pro")
     after = env.call("GET", "/api/admin/models", ADMIN).json()
@@ -66,6 +63,29 @@ def test_an_admin_sees_the_gemini_profiles_and_allows_some(env: ModelsEnv) -> No
     assert env.team.settings().allowed_models == ["flash", "pro"]
     seen = env.call("GET", "/api/models").json()["models"]
     assert [m["name"] for m in seen] == ["flash", "pro"]
+
+
+def test_gemini_models_missing_from_the_configuration_can_be_allowed_and_used(
+    env: ModelsEnv,
+) -> None:
+    """US6: the catalogue's models need no profile in the configuration."""
+    listed = env.call("GET", "/api/admin/models", ADMIN)
+    assert "gemini-4-neon" in {m["name"] for m in listed.json()["models"]}
+    assert listed.json()["outside_policy"] == []
+    assert not any(secret in listed.text for secret in SECRETS)
+    env.allow("gemini-4-neon")
+    assert [m["name"] for m in env.call("GET", "/api/models").json()["models"]] == ["gemini-4-neon"]
+    meta = env.start(models={"generation": "gemini-4-neon"})
+    assert meta["models"]["chosen"] == {"generation": "gemini-4-neon"}
+
+
+def test_the_admin_is_told_which_models_the_region_policy_refuses(tmp_path: Path) -> None:
+    policy = {"mode": "eu", "eu_hosts": ["api.anthropic.com"]}
+    env = ModelsEnv(tmp_path, config(region_policy=policy))
+    data = env.call("GET", "/api/admin/models", ADMIN).json()
+    assert "gemini-3.1-pro-preview" in data["outside_policy"]
+    body = {"allowed": ["gemini-3.1-pro-preview"]}
+    assert env.call("PUT", "/api/admin/models", ADMIN, json=body).status_code == 422
 
 
 def test_a_change_to_the_list_is_audited(env: ModelsEnv) -> None:

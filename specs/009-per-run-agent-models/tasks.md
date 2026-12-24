@@ -53,6 +53,14 @@ None: no new dependency or configuration.
 - [x] T021 Browser check against the local API with fake data
 - [x] T022 Full local sequence (`docs/development.md`)
 
+## Phase 9: US6 — Every Gemini model on the list (P1)
+
+- [x] T023 [US6] Unit tests in `tests/unit/test_gemini_catalogue.py`: entries are valid, project and location choice, precedence of configured profiles, region policy, only chosen entries in a run, prices and notes
+- [x] T024 [US6] Catalogue `src/co_scientist/gemini_models.toml` and `src/co_scientist/gemini_catalogue.py`, used by `src/co_scientist/model_choice.py` (FR-019 to FR-022)
+- [x] T025 [US6] Contract and integration tests, then the API, worker and CLI, in `tests/contract/`, `tests/integration/test_hosted_run_models.py`, `src/co_scientist/hosted/{api,worker}.py`, `src/co_scientist/cli.py`
+- [x] T026 [P] [US6] Render tests, then notes, refused models and "Tick all" on the admin screen, in `tests/ui/js/` and `src/co_scientist/hosted/ui/`
+- [x] T027 [US6] Docs, browser check, full local sequence
+
 ## Dependencies
 
 Foundational → US5 → US2 → US1 → US3 → US4 → Polish. US1 needs an allow-list to offer (US2); US3

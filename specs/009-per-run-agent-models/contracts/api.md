@@ -5,8 +5,8 @@ Extends [003 contracts/api.md](../../003-gcp-team-workers/contracts/api.md).
 | Method and path | Who | Result |
 |---|---|---|
 | `GET /api/models` | any member | `{agents: [{agent, default, default_label}], models: [SelectableModel]}`; `models` is `[]` when nothing is allowed |
-| `GET /api/admin/models` | admin | `{models: [SelectableModel + {allowed}], stale: [name]}`: every eligible Gemini profile, and allowed names the deployment no longer offers |
-| `PUT /api/admin/models` | admin | body `{allowed: [name]}`; the same answer as GET; audited; `422 invalid_models` for a name that is not an eligible profile |
+| `GET /api/admin/models` | admin | `{models: [SelectableModel + {allowed}], stale: [name], outside_policy: [label]}`: every eligible Gemini profile and catalogue model, allowed names the deployment no longer offers, and catalogue models the region policy refuses |
+| `PUT /api/admin/models` | admin | body `{allowed: [name]}`; the same answer as GET; audited; `422 invalid_models` for a name that is neither an eligible profile nor a catalogue model |
 | `POST /api/runs` | any member | accepts `models: {agent: profile}` (optional) |
 | `GET /api/runs`, `GET /api/runs/{id}` | any member | run metadata carries `models` ([data-model.md](../data-model.md)) |
 | `GET /api/settings` | any member | `allowed_models` only for administrators |

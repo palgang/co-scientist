@@ -74,5 +74,5 @@ export const models = {
   agents: AGENTS.map((agent) => ({ agent, default: 'opus', default_label: 'claude-opus-5-5' })),
   models: [flash, pro],
 };
-export const adminModels = { models: [{ ...flash, allowed: true }, { ...pro, allowed: false }], stale: ['old-gemini'] };
+export const adminModels = { models: [{ ...flash, allowed: true }, { ...pro, allowed: false }], stale: ['old-gemini'], outside_policy: ['gemini-3.1-pro-preview'] };
 export const runModels = { chosen: { generation: 'flash' }, default_model: 'opus', defaults: Object.fromEntries(AGENTS.map((a) => [a, 'opus'])) };

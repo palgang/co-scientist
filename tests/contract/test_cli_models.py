@@ -115,6 +115,15 @@ def test_a_deployments_list_applies(app: Cli, team: Team) -> None:
     parse(app.plan())  # no choice, no list needed
 
 
+def test_a_catalogue_model_needs_no_profile(app: Cli) -> None:
+    run = parse(app.plan("--model", "ranking=gemini-4-neon"))["config"]
+    assert run["profiles"]["gemini-4-neon"]["project_id"] == "secret-proj"
+    assert "gemini-4-argon" not in run["profiles"]
+    run = parse(app.plan("--default-model", "gemini-3.8-flash"))["config"]
+    assert run["default_model"] == "gemini-3.8-flash"
+    assert run["agent_models"]["safety"]["model"] == "opus"
+
+
 def test_an_unreadable_deployment_refuses_the_choice(
     app: Cli, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -133,6 +142,8 @@ def test_an_unreadable_deployment_refuses_the_choice(
         {"generation": "local"},
         {"generation": "missing"},
         {"ranking": "tiny"},
+        {"ranking": "gemini-4-neon"},
+        {"ranking": "gemini-4-argon"},
         {"safety": "flash"},
         {"embedding": "flash"},
         {"nobody": "flash", "ranking": "opus"},
@@ -142,7 +153,7 @@ def test_the_cli_and_the_api_give_the_same_answer(
     app: Cli, team: Team, models: dict[str, str]
 ) -> None:
     """SC-004."""
-    team.set_allowed_models(["flash", "tiny"], "boss@lab.eu")
+    team.set_allowed_models(["flash", "tiny", "gemini-4-neon"], "boss@lab.eu")
     api = ModelsEnv(app.tmp_path, load_config(app.config))
     response = api.call("POST", "/api/runs", json={"goal": "Explain X", "models": models})
     args = [arg for agent, name in models.items() for arg in ("--model", f"{agent}={name}")]

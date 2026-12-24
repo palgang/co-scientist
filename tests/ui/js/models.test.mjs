@@ -83,8 +83,27 @@ test('the admin screen has a checkbox per profile and nothing to edit one', () =
   assert.match(text(node), /old-gemini/);
 });
 
+test('the admin screen names the models the region policy refuses', () => {
+  assert.match(text(r.adminModelsView({ data: adminModels })), /region policy.*: gemini-3\.1-pro-preview\./);
+  assert.doesNotMatch(text(r.adminModelsView({ data: { ...adminModels, outside_policy: [] } })), /region policy/);
+});
+
+test('all models can be ticked at once, and nothing is saved by it', () => {
+  const [all] = tags(r.adminModelsView({ data: adminModels }), 'button').filter((b) => text(b) === 'Tick all');
+  assert.equal(all.attrs.type, 'button');
+  assert.equal(all.attrs['data-tick-all'], 'allowed');
+});
+
+test('a model named by its ID is not shown twice', () => {
+  const neon = { name: 'gemini-4-neon', label: 'gemini-4-neon', capabilities: 'JSON output', price_known: true };
+  const [select] = tags(r.newRunView({ settings, models: { ...models, models: [neon] } }), 'select');
+  assert.equal(text(tags(select, 'option')[1]), 'gemini-4-neon');
+  const admin = r.adminModelsView({ data: { models: [{ ...neon, allowed: false }], stale: [], outside_policy: [] } });
+  assert.equal(text(tags(admin, 'label')[0]), 'gemini-4-neon');
+});
+
 test('an admin screen without Gemini profiles says so', () => {
-  const node = r.adminModelsView({ data: { models: [], stale: [] } });
+  const node = r.adminModelsView({ data: { models: [], stale: [], outside_policy: [] } });
   assert.match(text(node), /no Gemini models/);
   assert.equal(tags(node, 'button').length, 0);
 });

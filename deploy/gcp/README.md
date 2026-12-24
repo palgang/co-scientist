@@ -36,7 +36,8 @@ service as the API (no extra resources). `deploy.sh` is idempotent: run it again
 `--config` file (model profiles, with `project_id` set to your project) is stored in the bucket as
 `team/co-scientist.toml`; without it the built-in defaults apply. Team settings (default budget,
 monthly cap, concurrent runs, administrators) are changed by an administrator through the API
-(`PUT /api/settings`), and the Gemini models members may choose on the "Allowed models" screen.
+(`PUT /api/settings`), and the Gemini models members may choose on the "Allowed models" screen. Those
+not in the `--config` file are called in the same project.
 
 ## Releases
 

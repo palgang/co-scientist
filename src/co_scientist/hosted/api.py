@@ -282,17 +282,22 @@ def create_app(
                 }
                 for agent, name in model_choice.defaults(config).items()
             ],
-            "models": [model_choice.describe(p) for p in offered.values()],
+            "models": [model_choice.describe(p, config.region_policy) for p in offered.values()],
         }
 
     def admin_models(settings: TeamSettings) -> dict[str, Any]:
-        profiles = model_choice.eligible(models_config())
+        config = models_config()
+        profiles = model_choice.eligible(config)
         return {
             "models": [
-                {**model_choice.describe(p), "allowed": name in settings.allowed_models}
+                {
+                    **model_choice.describe(p, config.region_policy),
+                    "allowed": name in settings.allowed_models,
+                }
                 for name, p in profiles.items()
             ],
             "stale": [n for n in settings.allowed_models if n not in profiles],
+            "outside_policy": model_choice.outside_policy(config),
         }
 
     @app.get("/api/admin/models")

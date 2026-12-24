@@ -4,7 +4,7 @@
 
 | Field | Type | Rule |
 |---|---|---|
-| `allowed_models` | list of profile names, default `[]` | sorted, unique; every name saved must be an eligible Gemini profile; administrators only |
+| `allowed_models` | list of profile names, default `[]` | sorted, unique; every name saved must be an eligible Gemini profile or catalogue model; administrators only |
 
 Changes are audited as `settings.update`, like every other setting.
 
@@ -26,10 +26,24 @@ workspace `RunConfiguration` (assignments and profile definitions) is what every
 
 | Field | Type | Source |
 |---|---|---|
-| `name` | string | profile name |
+| `name` | string | profile name; for a catalogue model, its model ID |
 | `label` | string | last path segment of the model ID |
-| `capabilities` | string | summary of the profile's declared capabilities |
+| `capabilities` | string | summary of the profile's declared capabilities, plus "processed outside the EU" and the catalogue's note where they apply |
 | `price_known` | bool | whether the profile has pricing |
+
+## Gemini catalogue (`src/co_scientist/gemini_models.toml`)
+
+| Field | Meaning |
+|---|---|
+| `id` | Google's model ID, without `google/`; also the profile name |
+| `locations` | Vertex locations that serve it, in order of preference |
+| `input`, `output`, `cached` | USD per million tokens on the global endpoint; +10% elsewhere |
+| `max_output` | output limit of one non-streaming request |
+| `note` | optional: preview, retirement, access |
+
+A chosen entry becomes an ordinary profile in the run's configuration, with the project of the
+default model's profile if that is on Vertex, else of the first Gemini profile, else of the first
+Vertex profile.
 
 ## Assignable agents
 

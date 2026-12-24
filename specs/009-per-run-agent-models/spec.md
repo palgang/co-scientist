@@ -18,6 +18,11 @@
 - Q: What if a profile is redefined under the same name while a run is under way? → A: The run keeps the definition it was planned with (FR-016). Only the region policy is always the deployment's current one (spec 002, FR-A08).
 - Q: Do existing responses already meet "no keys, project identifiers or endpoints"? → A: No. The JSON export contains the run's full model profiles, and a failed run's status message can quote a provider error naming the project or URL. FR-017 covers both.
 
+### Session 2026-12-24 (requested by the maintainer after the first implementation)
+
+- Q: Must an administrator write every Gemini model into the deployment's configuration file before it can be allowed? → A: No. All Gemini models that can do the agents' work are on the administrator's list, from a catalogue shipped with the application (FR-019 to FR-022). The administrator still decides which of them members see.
+- Q: Which Gemini models are "all possible"? → A: Every text chat model Google serves on Vertex, preview and restricted-access ones included and marked. Not included: image, video, live audio, speech, embedding, robotics and computer-use models, the cyber variants (separate allow-listed programmes), models already retired, and models without a published model ID.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Choose a model for each agent when starting a run (Priority: P1)
@@ -103,7 +108,28 @@ The safety agent is not selectable per run. Goal screening and hypothesis screen
 
 ---
 
+### User Story 6 - Every Gemini model is on the administrator's list (Priority: P1)
+
+An admin opens the allowed-models screen of a deployment whose configuration defines one Gemini profile. The screen lists that profile and every other Gemini chat model, each with its capabilities, whether its price is known, and what an admin should know first (preview, announced retirement, processed outside the EU, access needed from Google). The admin ticks all or some of them and members can choose them, with no change to the configuration file.
+
+**Why this priority**: Without it the choice is as short as the configuration file.
+
+**Independent Test**: With one Vertex profile configured, allow a model that is not in the configuration and start a run with it. Its calls use that model in the deployment's own project.
+
+**Acceptance Scenarios**:
+
+1. **Given** a deployment with a Vertex profile, **When** an admin opens the screen, **Then** every catalogue model is listed once, and a model the configuration already defines appears only as configured.
+2. **Given** an allowed catalogue model, **When** a member starts a run with it, **Then** the run uses and records it like a configured profile, through pause and restart.
+3. **Given** an EU region policy, **When** an admin opens the screen, **Then** models not served in the EU cannot be ticked, and the screen names them and says why.
+4. **Given** a run that does not choose a catalogue model, **Then** its configuration and budget handling are the same as without the catalogue.
+
+---
+
 ### Edge Cases
+
+- The configuration has a profile named like a catalogue model but for another model: the configured profile keeps the name, and the catalogue entry is not offered.
+- The deployment has no Vertex profile: there is no project to call the catalogue models in, so only configured Gemini profiles are offered.
+- The project has no access to a catalogue model, or Google has retired it since: the calls fail and the run reports the error, as for any unavailable model. The application does not ask Google which models the project can use.
 
 - A model on the allow-list is later removed from the deployment's model profiles: it is not offered, and a new run naming it is refused. A run already started keeps its saved assignment.
 - A model is retired by its provider mid-run: the run fails with the same reported error as any model failure today. It does not switch models silently.
@@ -136,7 +162,14 @@ The safety agent is not selectable per run. Goal screening and hypothesis screen
 - **FR-017**: Browser-facing responses MUST NOT contain keys, project identifiers or endpoints. This covers the hosted JSON export and status messages that quote provider errors.
 - **FR-018**: Adding the feature MUST leave a run with no assignment behaving as it does today, and runs stored before the feature MUST still load and resume.
 
+- **FR-019**: The application MUST ship a catalogue of the Gemini text chat models served on Vertex, as a versioned data file, and MUST offer each to administrators without a configuration entry when the deployment has a Vertex profile. Catalogue models are never allowed for members automatically.
+- **FR-020**: A catalogue model MUST run in the deployment's own Vertex project with its existing identity, at the deployment's location if the model is served there, otherwise in the EU multi-region if served there, otherwise on the global endpoint. A profile in the configuration MUST take precedence over the catalogue entry for the same model or name.
+- **FR-021**: The region policy MUST apply to catalogue models as to configured ones. One the policy refuses MUST NOT be selectable, and the admin screen MUST name it. Models processed outside the EU, previews, announced retirements and restricted access MUST be marked wherever the model is offered.
+- **FR-022**: A run's configuration MUST contain only the catalogue models chosen for that run, so unused ones affect neither its budget reserve nor its region check. Catalogue prices MUST never be below Google's standard list price.
+
 ### Key Entities
+
+- **Gemini catalogue**: The shipped list of Gemini models: model ID, locations that serve it, limits, price and a note.
 
 - **Model allow-list**: The set of Gemini model profiles an admin has made selectable. It is part of the admin settings.
 - **Model assignment**: A per-run mapping from a configurable agent to a model profile, plus the default model recorded at start. It is part of the run record.
@@ -162,5 +195,6 @@ The safety agent is not selectable per run. Goal screening and hypothesis screen
 - Spec 004 listed administration screens as out of scope; this feature adds one narrow admin screen and nothing more.
 - The CLI today allows `--model safety=...`. Refusing it (FR-012) is a deliberate behaviour change to align with Principle III, to be flagged in the PR and in the README.
 - A "capabilities summary" is derived from the profile's declared capabilities; no new capability data is introduced.
-- Out of scope: non-Gemini models in the picker, changing models on a running or paused run, per-agent tuning (temperature, effort, token limits), per-member remembered defaults, and editing model profiles from the UI.
+- The catalogue is as current as the release that ships it (checked 2026-12-24); a new model needs a catalogue entry or a configured profile. Prices with two tiers use the higher one.
+- Out of scope: asking Google at run time which models a project can use, non-Gemini models in the picker, changing models on a running or paused run, per-agent tuning (temperature, effort, token limits), per-member remembered defaults, and editing model profiles from the UI.
 - Sensitive changes to flag in the PR: persisted run record change, new API surface and a new admin setting.

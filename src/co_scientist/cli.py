@@ -441,7 +441,8 @@ def _with_chosen_models(
             capability = all(p.capability for p in problems)
             fail("; ".join(map(str, problems)), EXIT_CAPABILITY if capability else EXIT_USER)
     try:
-        return apply_overrides(config, overrides, default_model)
+        known = model_choice.with_catalogue(config, chosen.values())
+        return apply_overrides(known, overrides, default_model)
     except ConfigError as exc:
         fail(str(exc))
 
