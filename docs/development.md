@@ -508,13 +508,15 @@ that link them. [`scripts/project_status.py`](../scripts/project_status.py) hold
   set by the workflow, and an issue in Done is never moved. A merged spec pull request, a pull
   request closed without merging, and closing an issue change nothing.
 - **Not a required check.** A failed run never blocks a merge. Without `PROJECT_TOKEN` the job
-  passes with a warning and changes nothing (as on forks without the secret).
-- **Hardening.** It runs on `pull_request_target`, so it always runs the default branch's copy
-  of the workflow and script, never a pull request's: a pull request cannot change the code that
-  holds the token. The job checks out only `scripts/project_status.py` from the default branch,
-  reads the pull request's description from the event payload as data, and must never check out
-  or run pull request code. The workflow token is read-only (`contents: read`); actions are
-  pinned to full commit SHAs. Its only network access is the GitHub GraphQL API. `CODEOWNERS`
+  passes with a warning and changes nothing (as on fork and Dependabot pull requests).
+- **Hardening.** It runs on `pull_request`, not `pull_request_target`, which GitHub blocks by
+  default in public repositories since 2026-12-02. So a pull request runs its own copy of the
+  workflow and script, with the token: anyone who can push a branch here can use it, which is
+  why it has only the `project` scope. Pull requests from forks and from Dependabot get no
+  secrets, so for them the job passes with a warning and changes nothing. The job checks out
+  only `scripts/project_status.py` and reads the pull request's description from the event
+  payload as data. The workflow token is read-only (`contents: read`); actions are pinned to full
+  commit SHAs. Its only network access is the GitHub GraphQL API. `CODEOWNERS`
   covers the workflow and the script.
 
 ### Setting it up
