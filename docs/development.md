@@ -480,7 +480,61 @@ described under [Security checks](#security-checks). Pull requests opened by
 Dependabot don't receive repository secrets, so the review job is expected to fail on them; that
 doesn't block merging, and `check` still runs normally.
 `project-status.yml` keeps the project board current; see
-[Project board status](#project-board-status).
+[Project board status](#project-board-status). `release.yml` and `deploy.yml` are described under
+[Releases](#releases).
+
+## Releases
+
+Merging to `main` deploys nothing. A release bundles every pull request merged since the last one,
+gets a version, and is what runs on Google Cloud.
+
+**Cut a release:** Actions → **Release** → Run workflow, on `main`, and choose which part of the
+version to raise: `minor` for new features, `patch` for fixes only, `major` for a change that
+breaks existing runs, configuration or the API. The first release is always `v0.1.0`. The workflow:
+
+1. stops if `check` or `gitleaks` has not passed on the latest `main` commit, or if nothing has
+   been merged since the last release;
+2. tags that commit and publishes a GitHub Release. Its notes list the merged pull requests,
+   grouped by label ([`.github/release.yml`](../.github/release.yml));
+3. runs the **Deploy** workflow for the new tag, which waits for approval first if the
+   `production` environment requires it.
+
+**Retry or roll back:** Actions → **Deploy** → Run workflow, on `main`, with the tag of any
+release. An image that was already built is reused, so going back skips the build. A release
+that raised a stored record's schema version cannot be rolled back safely once it has written runs:
+older code refuses newer records. Fix forward instead.
+
+Deploying ([`deploy/gcp/rollout.sh`](../deploy/gcp/rollout.sh)) builds the image from the tag and
+changes only the image of the API service and the worker job; the image's tag is the release
+version. Run segments already executing finish on the old version and continue on the new one.
+Settings, administrators, team access and changes to the deployment itself (memory, timeouts,
+permissions) are not part of a release: apply those with `deploy.sh`, as before. It also builds
+the current checkout, so run it from the live release's tag, then run Deploy for that tag to put
+the release's image name back.
+
+The Git tag is the release version. `version` in `pyproject.toml` is the Python package's own,
+which is not published, and does not follow it.
+
+### Setting up releases
+
+Once per repository, after the first `deploy.sh`:
+
+1. **Google Cloud.** As a project Owner, with `gcloud` signed in (Cloud Shell works):
+
+   ```bash
+   PROJECT=my-project deploy/gcp/github.sh "$(gh api repos/OWNER/NAME --jq .id)"
+   ```
+
+   This lets the deploy job, and only that job (this repository, on `main`, in the `production`
+   environment), sign in as the `co-scientist-deployer` service account. No key is stored anywhere.
+2. **Environment.** Repository Settings → Environments → New environment, named `production`.
+   Under Deployment branches and tags allow only `main`. To approve each deployment, add yourself
+   under Required reviewers; without a reviewer, a release deploys as soon as it is cut.
+3. **Variables.** Settings → Secrets and variables → Actions → Variables: add `GCP_PROJECT`,
+   `GCP_REGION` and `GCP_WORKLOAD_IDENTITY_PROVIDER` as repository variables, with the values the
+   script printed. The Release workflow refuses to run until they are set.
+
+The repository is public, so workflow logs, which name the Google Cloud project, are too.
 
 ## Project board status
 

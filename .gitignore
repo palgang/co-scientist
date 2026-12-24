@@ -19,3 +19,6 @@ build/
 .coverage
 .coverage.*
 coverage-reports/
+
+# Written into the checkout by google-github-actions/auth
+gha-creds-*.json

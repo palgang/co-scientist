@@ -139,6 +139,9 @@ PROJECT=my-project deploy/gcp/team.sh add colleague@example.com
 PROJECT=my-project deploy/gcp/teardown.sh
 ```
 
+New versions reach the deployment as releases, cut from `main` with the Release workflow; see
+[`docs/development.md`](docs/development.md#releases).
+
 Members use the web UI at the service's address: start a run from a goal, watch its progress,
 read its research overview and the latest meta-review feedback on the run page (or why there is
 no overview yet), steer it, read each hypothesis with its reviews, matches, rating history,

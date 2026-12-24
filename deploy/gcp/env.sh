@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Names of everything the deployment creates. Sourced by deploy.sh, team.sh and teardown.sh.
+# Names of everything the deployment creates. Sourced by the scripts next to it.
 # Override PROJECT and REGION in the environment; the rest follows from them.
 
 PROJECT="${PROJECT:-$(gcloud config get-value project 2>/dev/null)}"
@@ -18,6 +18,8 @@ BUCKET="$PROJECT-$NAME"                          # runs, team settings, audit, s
 API_SA="$NAME-api@$PROJECT.iam.gserviceaccount.com"
 WORKER_SA="$NAME-worker@$PROJECT.iam.gserviceaccount.com"
 BUILD_SA="$NAME-build@$PROJECT.iam.gserviceaccount.com"   # builds the image (Cloud Build)
+DEPLOYER_SA="$NAME-deployer@$PROJECT.iam.gserviceaccount.com"  # rolls out releases (github.sh)
+POOL="$NAME-github"                              # workload identity pool for GitHub Actions
 BUILD_SOURCE_BUCKET="${PROJECT}_cloudbuild"              # Cloud Build's own source bucket
 SERVICES=(run.googleapis.com artifactregistry.googleapis.com cloudbuild.googleapis.com
   iap.googleapis.com aiplatform.googleapis.com storage.googleapis.com)

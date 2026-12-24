@@ -1,0 +1,4 @@
+.git
+.venv
+# Short-lived credentials file that google-github-actions/auth writes into the checkout
+gha-creds-*.json

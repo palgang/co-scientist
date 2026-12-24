@@ -1,0 +1,67 @@
+name: Deploy
+
+# Rolls a published release out to Google Cloud. The Release workflow calls it; run it by hand
+# (Actions > Deploy > Run workflow, from main) to retry a deployment or to go back to an earlier
+# release. See docs/development.md, "Releases".
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to deploy, for example v0.2.0
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Any approval rule is set on this environment in the repository settings. Google Cloud
+    # accepts the job only from this environment and from main (deploy/gcp/github.sh).
+    environment: production
+    # One deployment at a time; a running one is never interrupted.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # exchanged for short-lived Google credentials; no key is stored
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check out the release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # A tag can point anywhere, so deploy only what went through a pull request into main.
+      - name: Check that the release is on main
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$TAG is not on main."; exit 1
+          fi
+
+      - name: Sign in to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: co-scientist-deployer@${{ vars.GCP_PROJECT }}.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Roll out
+        env:
+          PROJECT: ${{ vars.GCP_PROJECT }}
+          REGION: ${{ vars.GCP_REGION || 'europe-west4' }}
+        run: |
+          deploy/gcp/rollout.sh "$TAG"
+          echo "Deployed $TAG." >> "$GITHUB_STEP_SUMMARY"

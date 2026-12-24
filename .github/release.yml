@@ -1,0 +1,12 @@
+# Sections of the release notes GitHub generates from the pull requests merged since the last
+# release, by label. The first matching section wins.
+changelog:
+  categories:
+    - title: Features
+      labels: [enhancement]
+    - title: Fixes
+      labels: [bug]
+    - title: Dependencies
+      labels: [dependencies]
+    - title: Other changes
+      labels: ["*"]
