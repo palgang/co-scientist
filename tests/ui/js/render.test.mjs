@@ -113,9 +113,14 @@ test('hypothesis detail shows everything needed to trace it', () => {
 });
 
 test('source links are only ever http or https', () => {
-  const bad = { ...detail, sources: [{ id: 'src_x', url: 'javascript:alert(1)', title: 'Bad' }] };
-  const links = all(r.hypothesisView({ me: ANN, meta: meta(), detail: bad, tournament }), (n) => n.tag === 'a').map((a) => a.attrs.href);
-  assert.ok(!links.some((h) => h.startsWith('javascript:')));
+  const urls = ['javascript:alert(1)', 'JavaScript:alert(1)', ' javascript:alert(1)', 'data:text/html,<b>x</b>', 'vbscript:msgbox(1)', '//example.org/x', ''];
+  for (const url of urls) {
+    const bad = { ...detail, sources: [{ id: 'src_x', url, title: 'Bad' }] };
+    const node = r.hypothesisView({ me: ANN, meta: meta(), detail: bad, tournament });
+    const links = all(node, (n) => n.tag === 'a').map((a) => a.attrs.href);
+    assert.ok(text(node).includes('Bad'), 'the source is still listed');
+    assert.ok(links.every((x) => /^(https?:\/\/|#\/)/.test(x)), `only http(s) links and app routes, for ${JSON.stringify(url)}`);
+  }
 });
 
 test('the tournament shows the leaderboard, history, matches and directions', () => {
