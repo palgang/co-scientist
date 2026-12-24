@@ -1,12 +1,22 @@
 # Feature Specification: Per-run, per-agent model selection
 
-**Feature Branch**: `claude/issue-55-20261224-1747`
+**Feature Branch**: `claude/project-thread-0l89ah` (drafted as 008 on `claude/issue-55-20261224-1747`; renumbered because open PR #48 already uses 008)
 
 **Created**: 2026-12-24
 
-**Status**: Draft
+**Status**: Planned
 
 **Input**: GitHub issue #55, "Configuration of the Gemini models per agent for each run", refined in the issue comments. Decisions: the allow-list is a new admin-edited setting with an admin screen; the embedding model is not configurable; the safety screen must not conflict with constitution Principle III; the local CLI/workspace gets an equivalent; the choice is per run only.
+
+## Clarifications
+
+### Session 2026-12-24 (settled while planning, from issue #55)
+
+- Q: Where does the CLI find the allow-list, which lives in the deployment's admin settings? → A: In the team store named by `CO_SCIENTIST_HOSTED_STORE`, the variable the hosted commands already use. When it is set, the allow-list applies exactly as on the web (an empty list allows no choice). When it is not set, the CLI is a standalone installation without an allow-list, and any chat profile of the local configuration may be assigned, as today.
+- Q: Does `--default-model` change the safety model? → A: No. Today it does when `[agents.safety]` is not set. The safety agent keeps the configured model whatever the option says.
+- Q: Which "default model in effect" is recorded, given that a deployment can set defaults per agent? → A: Both: the deployment-wide default, and the profile each assignable agent resolves to by default.
+- Q: What if a profile is redefined under the same name while a run is under way? → A: The run keeps the definition it was planned with (FR-016). Only the region policy is always the deployment's current one (spec 002, FR-A08).
+- Q: Do existing responses already meet "no keys, project identifiers or endpoints"? → A: No. The JSON export contains the run's full model profiles, and a failed run's status message can quote a provider error naming the project or URL. FR-017 covers both.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -112,18 +122,18 @@ The safety agent is not selectable per run. Goal screening and hypothesis screen
 - **FR-003**: Starting a run MUST accept an optional per-agent assignment. Omitted agents MUST use the deployment default.
 - **FR-004**: The system MUST refuse, before any model call, an assignment that names an unknown agent, a model not on the allow-list, a model lacking a capability the agent needs, or a model that breaks the region policy (spec 002, FR-A06). The refusal MUST name the agent and the reason.
 - **FR-005**: The web path and the CLI path MUST share one validation so the same assignment gets the same answer in both.
-- **FR-006**: The system MUST store the assignment, and the default model in effect at start, with the run, and MUST apply them on every work segment, including after pause, resume and worker restart.
+- **FR-006**: The system MUST store the assignment, the deployment-wide default model and each assignable agent's default model in effect at start with the run, and MUST apply them on every work segment, including after pause, resume and worker restart.
 - **FR-007**: The run detail MUST show the configured assignment. Per-run overview and hypothesis provenance continue to show the model actually used.
 - **FR-008**: Cost and budget accounting MUST use the chosen models' pricing. A model with unknown price MUST keep today's unknown-price handling (Principle VI).
 - **FR-009**: The admin settings MUST gain a key holding the allow-list of selectable models, and only admins MUST be able to read it in full or change it. Members MUST be able to read only the picker data (profile name, label, capability summary, price-known flag).
 - **FR-010**: A new admin screen MUST let an admin view the eligible Gemini profiles and allow or disallow each. It MUST NOT create or edit profiles, endpoints or credentials.
 - **FR-011**: Only Gemini model profiles MUST be eligible for the allow-list.
-- **FR-012**: The safety agent MUST NOT be assignable per run through the web UI, the web API or the CLI. Goal and hypothesis screening MUST always use the deployment's configured safety model. No flag may bypass or weaken the screen (Principle III).
+- **FR-012**: The safety agent MUST NOT be assignable per run through the web UI, the web API or the CLI. Goal and hypothesis screening MUST always use the deployment's configured safety model. This includes the CLI's `--default-model`, which MUST leave the safety agent's model unchanged. No flag may bypass or weaken the screen (Principle III).
 - **FR-013**: The embedding model and the similarity setting MUST NOT be part of an assignment.
 - **FR-014**: Only the per-run choice MUST be stored. The system MUST NOT remember a member's previous choices as defaults.
-- **FR-015**: The CLI MUST accept the per-agent assignment with the same agent names and the same validation as FR-004. Where an allow-list is configured for the deployment, the CLI MUST honour it.
-- **FR-016**: Changing the allow-list or the deployment defaults MUST NOT change the models of a run that has already started.
-- **FR-017**: Browser-facing responses MUST NOT contain keys, project identifiers or endpoints.
+- **FR-015**: The CLI MUST accept the per-agent assignment with the same agent names and the same validation as FR-004. When the CLI is connected to a deployment (`CO_SCIENTIST_HOSTED_STORE` is set), it MUST honour that deployment's allow-list.
+- **FR-016**: Changing the allow-list or the deployment defaults MUST NOT change the models of a run that has already started, including when a profile is redefined under the same name.
+- **FR-017**: Browser-facing responses MUST NOT contain keys, project identifiers or endpoints. This covers the hosted JSON export and status messages that quote provider errors.
 - **FR-018**: Adding the feature MUST leave a run with no assignment behaving as it does today, and runs stored before the feature MUST still load and resume.
 
 ### Key Entities
