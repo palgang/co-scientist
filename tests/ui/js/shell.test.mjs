@@ -9,8 +9,11 @@ const html = readFileSync(new URL('../../../src/co_scientist/hosted/ui/index.htm
 // Everything in `page` the policy (default-src 'self') would block.
 function blocked(page) {
   const found = [];
-  for (const [, attrs, body] of page.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
-    if (!/\ssrc\s*=/i.test(attrs) || body.trim()) found.push('inline script');
+  for (const script of page.split(/<script\b/i).slice(1)) {
+    const open = script.indexOf('>');
+    const end = script.toLowerCase().indexOf('</script', open);
+    const body = script.slice(open + 1, end < 0 ? undefined : end);
+    if (!/\ssrc\s*=/i.test(script.slice(0, open)) || body.trim()) found.push('inline script');
   }
   if (/<style\b/i.test(page)) found.push('inline style');
   for (const [tag] of page.matchAll(/<[a-z][^>]*>/gi)) {
@@ -29,6 +32,7 @@ test('index.html has nothing the content security policy would block', () => {
 test('the check finds what the policy blocks', () => {
   assert.deepEqual(blocked('<script>go()</script>'), ['inline script']);
   assert.deepEqual(blocked('<script src="/ui/app.js">go()</script>'), ['inline script']);
+  assert.deepEqual(blocked('<script src="/ui/app.js">go()</script\t\n bar>'), ['inline script']);
   assert.deepEqual(blocked('<style>p{}</style>'), ['inline style']);
   assert.deepEqual(blocked('<p style="color:red">'), ['style attribute']);
   assert.deepEqual(blocked('<body onload="go()">'), ['event handler']);
