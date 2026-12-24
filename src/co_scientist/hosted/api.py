@@ -29,7 +29,7 @@ from co_scientist.hosted.records import (
     SteeringRequest,
     TeamSettings,
 )
-from co_scientist.hosted.redact import public_text
+from co_scientist.hosted.redact import public_export, public_hypothesis, public_routes, public_text
 from co_scientist.hosted.snapshot import SnapshotCache
 from co_scientist.hosted.team import RunNotFound, Team
 from co_scientist.memory.sqlite_store import SQLiteMemory
@@ -337,8 +337,10 @@ def create_app(
         meta = find_run(run_id)
         ws = workspace(meta)
         status = views.status_payload(ws[0], ws[1]) if ws else None
-        if status and status["run"]["status_message"]:
-            status["run"]["status_message"] = public_text(status["run"]["status_message"])
+        if status:
+            if status["run"]["status_message"]:
+                status["run"]["status_message"] = public_text(status["run"]["status_message"])
+            status["non_eu_processing"] = public_routes(status["non_eu_processing"])
         return {"meta": meta_json(meta), "status": status}
 
     @app.get("/api/runs/{run_id}/hypotheses")
@@ -358,7 +360,7 @@ def create_app(
         h = ws[0].find(Hypothesis, hypothesis_id) if ws else None
         if ws is None or h is None or h.run_id != ws[1].id or h.status == HypothesisStatus.WITHHELD:
             raise ApiError(404, "not_found", f"no hypothesis {hypothesis_id} in run {run_id}")
-        return views.hypothesis_detail(ws[0], h).payload()
+        return views.hypothesis_detail(ws[0], public_hypothesis(h)).payload()
 
     @app.get("/api/runs/{run_id}/tournament")
     def tournament(who: Caller, run_id: str) -> dict[str, Any]:
@@ -427,9 +429,7 @@ def create_app(
         ws = workspace(meta)
         if ws is None:
             raise ApiError(409, "not_planned", "the run has no results yet")
-        data = export.collect(ws[0], ws[1].id)
-        if data.run.status_message:
-            data.run.status_message = public_text(data.run.status_message)
+        data = public_export(export.collect(ws[0], ws[1].id))
         if format == "json":
             text, media = export.to_json(data, hide_connections=True), "application/json"
         else:

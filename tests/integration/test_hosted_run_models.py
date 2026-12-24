@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from co_scientist.config import AppConfig
+from co_scientist.config import AppConfig, parse_config
 from co_scientist.hosted.launcher import RecordingLauncher
 from co_scientist.hosted.records import HostedState, RunMeta, RunModels
 from co_scientist.hosted.snapshot import SnapshotCache
@@ -64,8 +64,6 @@ def profiles_used(records: list[ModelCallRecord]) -> dict[str, set[str]]:
 def changed_config() -> AppConfig:
     """The deployment after an administrator moved every default and redefined a profile."""
     models = {**MODELS, "flash": {**MODELS["flash"], "model": "google/gemini-9-other"}}
-    from co_scientist.config import parse_config
-
     return parse_config({"models": models, "agents": {"default": "tiny", "safety": "opus"}}, "t2")
 
 
@@ -163,3 +161,23 @@ async def test_no_response_of_a_finished_run_names_a_project_or_endpoint(tmp_pat
     assert memory is not None and done.run_id is not None
     stored = memory.get(Run, done.run_id).config.profiles["flash"]
     assert stored.project_id == "secret-proj", "the workspace keeps what a resume needs"
+
+
+async def test_a_tuned_models_full_id_does_not_show_its_project(tmp_path: Path) -> None:
+    """A tuned model's ID can be a resource path that starts with the project."""
+    tuned = {"provider": "gemini", "model": "projects/secret-proj/locations/eu/models/gemini-mine"}
+    cfg = parse_config(
+        {"models": {**MODELS, "tuned": tuned}, "agents": {"default": "opus"}}, "tuned.toml"
+    )
+    env = ModelsEnv(tmp_path, cfg)
+    env.allow("tuned")
+    meta = env.start(models={"generation": "tuned"}, budget={"max_iterations": 1})
+    done = await worker(env.team, tmp_path / "w", cfg).run_segment(meta["id"])
+    assert done.state == HostedState.COMPLETED, done.status_message
+    base = f"/api/runs/{done.id}"
+    hyps = env.call("GET", f"{base}/hypotheses").json()
+    paths = ["", "/export?format=json", "/export?format=md"]
+    paths += [f"/hypotheses/{h['id']}" for h in hyps]
+    texts = [env.call("GET", base + path).text for path in paths]
+    assert not [t for t in texts if "secret-proj" in t]
+    assert any("gemini-mine" in t for t in texts), "the model itself is still named"

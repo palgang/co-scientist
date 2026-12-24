@@ -34,4 +34,4 @@ Messages, one per agent, the first that applies:
 The choice is checked before the cap and concurrency limits. `503 config_error` when the
 deployment's configuration cannot be read; the details go to the log only.
 
-Status messages in run metadata and status have project identifiers and URLs replaced.
+Status messages, and model IDs that are resource paths (tuned models), have project identifiers and URLs replaced.
