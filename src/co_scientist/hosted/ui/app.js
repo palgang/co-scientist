@@ -5,10 +5,12 @@ import * as r from './render.js';
 
 const api = createApi();
 const SVG = new Set(['svg', 'polyline']);
-const POLL_MS = 3000;
 let me = null;
 let timer = null;
 let generation = 0;
+let failures = 0; // background refreshes failed in a row
+let shownRun = null; // the run on screen, if a run view is
+let passing = ''; // a status message that the next successful load clears
 const once = r.submitGuard();
 // A refused request's error and typed values, kept on screen across background refreshes.
 let sticky = {};
@@ -35,6 +37,25 @@ function announce(message) {
   document.getElementById('live').textContent = message;
 }
 
+function announcePassing(message) {
+  passing = message;
+  announce(message);
+}
+
+// Leaves any other message, such as a request's outcome, in place.
+function clearPassing() {
+  if (document.getElementById('live').textContent === passing) announce('');
+  passing = '';
+}
+
+function formBeingEdited() {
+  return document.activeElement ? document.activeElement.closest('form') : null;
+}
+
+function clearRefreshError() {
+  document.querySelectorAll('[data-refresh-error]').forEach((el) => el.remove());
+}
+
 function show(node) {
   const main = document.getElementById('main');
   main.replaceChildren(toDom(node));
@@ -54,7 +75,7 @@ async function load(rt, extra = {}) {
     const [rows, sources, overview] = detail.status
       ? await Promise.all([api.hypotheses(rt.id, true), api.sources(rt.id), api.overview(rt.id)])
       : [[], [], null];
-    return { node: r.runView({ me, detail, rows, sources, overview, page: rt.page, ...extra }), poll: r.shouldPoll(detail.meta) };
+    return { node: r.runView({ me, detail, rows, sources, overview, page: rt.page, ...extra }), poll: r.shouldPoll(detail.meta), run: detail.meta };
   }
   const [tournament, sources] = await Promise.all([api.tournament(rt.id), api.sources(rt.id)]);
   if (rt.view === 'tournament') {
@@ -71,7 +92,7 @@ function schedule(rt) {
     if (mine !== generation) return;
     if (document.visibilityState === 'visible') render(rt, {}, true);
     else schedule(rt);
-  }, POLL_MS);
+  }, r.pollDelay(failures));
 }
 
 async function render(rt = route(), extra = {}, quiet = false) {
@@ -79,26 +100,49 @@ async function render(rt = route(), extra = {}, quiet = false) {
   if (quiet) extra = sticky;
   else sticky = extra.error ? { error: extra.error, values: extra.values } : {};
   clearTimeout(timer);
-  if (!quiet) announce('Loading…');
-  const slow = quiet ? null : setTimeout(() => announce('Starting the service, this can take a few seconds…'), 1500);
+  if (!quiet) {
+    failures = 0;
+    shownRun = null;
+    announcePassing('Loading…');
+  }
+  const slow = quiet ? null : setTimeout(() => {
+    // Not over the outcome of an earlier request, announced meanwhile.
+    if (document.getElementById('live').textContent === passing) announcePassing('Starting the service, this can take a few seconds…');
+  }, 1500);
   try {
-    const { node, poll = false } = await load(rt, extra);
+    const { node, poll = false, run = null } = await load(rt, extra);
     // Keep what the member is typing: a poll does not replace a view with a form being edited.
-    const editing = Boolean(document.activeElement && document.activeElement.closest('form'));
-    const next = r.afterLoad({ mine, current: generation, quiet, editing, poll });
+    const next = r.afterLoad({ mine, current: generation, quiet, editing: Boolean(formBeingEdited()), poll });
+    if (mine === generation) {
+      failures = 0;
+      clearPassing();
+      clearRefreshError();
+    }
+    if (next.show) {
+      show(node);
+      shownRun = run;
+    }
+    // Last, so that an error while drawing is not followed by another refresh.
     if (next.poll) schedule(rt);
-    if (!next.show) return;
-    show(node);
-    if (!quiet) announce('');
   } catch (err) {
     if (mine !== generation) return;
-    if (r.onLoadError(err, quiet) === 'keep') {
-      // A failed background refresh: keep what the member is reading and try again.
-      announce(`Could not refresh: ${err.message || 'network error'}. Retrying.`);
+    const form = formBeingEdited();
+    const outcome = r.onLoadError(err, quiet, Boolean(form));
+    if (outcome === 'keep') {
+      failures += 1;
+      announcePassing(`Could not refresh: ${err.message || 'network error'}. Retrying.`);
       schedule(rt);
       return;
     }
-    show(r.h('section', null, r.errorBox(err instanceof ApiError ? err : new ApiError(0, 'client', String(err)))));
+    clearTimeout(timer);
+    shownRun = null;
+    const box = r.errorBox(err instanceof ApiError ? err : new ApiError(0, 'client', String(err)));
+    if (outcome === 'beside') {
+      clearRefreshError();
+      form.before(toDom(r.h('div', { 'data-refresh-error': true }, box)));
+    } else {
+      show(r.h('section', null, box));
+    }
     announce(err.message || 'Something went wrong');
   } finally {
     clearTimeout(slow);
@@ -109,14 +153,23 @@ function fields(form) {
   return Object.fromEntries(new FormData(form).entries());
 }
 
+// Draws a request's outcome on the view it was sent from. If the member has moved on, the view
+// they are reading stays and the outcome is only announced.
+async function settle(rt, extra, message) {
+  if (r.sameView(rt, route())) await render(rt, extra);
+  else announce(message);
+}
+
+const refusal = (err) => `Your last request did not go through: ${err.message}`;
+
 // `values` refills the form when the request is refused, so typed text is not lost.
 async function act(promise, rt, notice, values = {}) {
   try {
     await promise;
-    await render(rt, { notice });
+    await settle(rt, { notice }, notice);
     announce(notice);
   } catch (err) {
-    await render(rt, { error: err, values });
+    await settle(rt, { error: err, values }, refusal(err));
   }
 }
 
@@ -135,8 +188,10 @@ async function submit(form) {
       const meta = await api.createRun(r.goalBody(f));
       location.hash = `#/runs/${encodeURIComponent(meta.id)}`;
     } catch (err) {
-      show(r.newRunView({ settings: await api.settings().catch(() => null), error: err, values: f }));
-      announce(err.message);
+      const settings = await api.settings().catch(() => null);
+      const here = r.sameView(rt, route());
+      if (here) show(r.newRunView({ settings, error: err, values: f }));
+      announce(here ? err.message : refusal(err));
     }
     return;
   }
@@ -169,6 +224,13 @@ document.addEventListener('click', async (ev) => {
   const rt = route();
   const action = button.dataset.action;
   if (action === 'reload') return location.reload();
+  if (action === 'dismiss') {
+    // Changed in place, so a refresh already under way does not bring the message back.
+    delete sticky.error;
+    button.closest('[role="alert"]').remove();
+    document.getElementById('main').focus();
+    return;
+  }
   if (action === 'pause') {
     return once('pause', () => act(api.pause(rt.id), rt, 'Pause requested; in-flight tasks finish first.'));
   }
@@ -180,7 +242,7 @@ document.addEventListener('click', async (ev) => {
         await api.remove(rt.id);
         location.hash = '#/';
       } catch (err) {
-        await render(rt, { error: err });
+        await settle(rt, { error: err }, refusal(err));
       }
     });
   }
@@ -190,7 +252,7 @@ window.addEventListener('hashchange', () => render());
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     const rt = route();
-    if (rt.view === 'run') render(rt, {}, true);
+    if (r.refreshOnReturn(rt, shownRun)) render(rt, {}, true);
   }
 });
 render();

@@ -25,8 +25,10 @@ export function findAll(node, pred, out = []) {
 
 // rules ----------------------------------------------------------------------------------
 const ACTIVE = ['queued', 'running', 'between_segments'];
-const NOT_STEERABLE = ['completed', 'refused', 'failed', 'deleted'];
+const FINAL = ['completed', 'refused', 'failed', 'deleted'];
 export const PAGE_SIZE = 50;
+const POLL_MS = 3000;
+const MAX_POLL_MS = 60000;
 const CRITERIA = ['correctness', 'novelty', 'quality', 'testability', 'safety'];
 
 export function canChange(me, meta) {
@@ -39,7 +41,7 @@ export function allowedControls(me, meta) {
     pause: mine && ACTIVE.includes(meta.state),
     resume: mine && ['paused', 'stopped'].includes(meta.state),
     remove: mine,
-    steer: mine && !NOT_STEERABLE.includes(meta.state),
+    steer: mine && !FINAL.includes(meta.state),
   };
 }
 
@@ -161,16 +163,18 @@ function stateBadge(state) {
   return h('span', { class: `state state-${state}` }, STATE_LABEL[state] || state);
 }
 
-export function errorBox(err) {
+// `dismiss` offers to remove the message, for a refused request shown above a working view.
+export function errorBox(err, { dismiss = false } = {}) {
   if (!err) return null;
+  const close = dismiss ? [' ', h('button', { type: 'button', 'data-action': 'dismiss' }, 'Dismiss')] : null;
   if (err.code === 'session_expired') {
     return h('div', { role: 'alert', class: 'error' }, 'Your session expired. ',
       h('button', { type: 'button', 'data-action': 'reload' }, 'Sign in again'));
   }
   if (err.status === 404) {
-    return h('div', { role: 'alert', class: 'error' }, 'This no longer exists: ', err.message, ' ', h('a', { href: '#/' }, 'Back to runs'));
+    return h('div', { role: 'alert', class: 'error' }, 'This no longer exists: ', err.message, ' ', h('a', { href: '#/' }, 'Back to runs'), close);
   }
-  return h('div', { role: 'alert', class: 'error' }, err.message);
+  return h('div', { role: 'alert', class: 'error' }, err.message, close);
 }
 
 const NUMERIC = new Set(['Rank', 'Elo', 'Matches', 'Used', 'Left', 'Total', 'Queued', 'Running', 'Done', 'Failed', 'Spend (USD)', 'Elo after']);
@@ -247,7 +251,7 @@ export function newRunView({ settings, error = null, values = {} }) {
   const number = (id, step) => h('input', { id, name: id, type: 'number', min: '0', step, value: values[id] || '', 'aria-describedby': `${id}-hint` });
   return h('section', { 'aria-labelledby': 'new-h' },
     h('h1', { id: 'new-h' }, 'New run'),
-    errorBox(error),
+    errorBox(error, { dismiss: true }),
     h('form', { 'data-form': 'new-run' },
       field('goal', 'Research goal', area('goal', 5, true), 'What you want explained or explored.'),
       field('constraints', 'Constraints', area('constraints', 3), 'One per line.'),
@@ -304,7 +308,7 @@ export function runView({ me, detail, rows = [], sources = [], overview = null, 
     h('p', null, h('a', { href: '#/' }, 'All runs')),
     h('h1', { id: 'run-h' }, m.title || m.goal_text),
     h('p', null, stateBadge(m.state), ' ', h('span', { class: 'status-message' }, m.status_message), ` · owner ${m.owner}`),
-    errorBox(error),
+    errorBox(error, { dismiss: true }),
     notice ? h('p', { class: 'notice', role: 'status' }, notice) : null,
     h('div', { class: 'actions' },
       c.pause ? h('button', { type: 'button', 'data-action': 'pause' }, 'Pause') : null,
@@ -356,7 +360,7 @@ export function hypothesisView({ me, meta, detail, tournament, rows = [], source
     h('h1', { id: 'hyp-h' }, plainSources(x.title || x.summary, refs)),
     h('p', null, unverifiedLabel(), ': not experimentally validated.', ` Status ${x.status}`, x.status_reason ? ` (${x.status_reason})` : '',
       `, Elo ${x.elo == null ? '-' : Number(x.elo).toFixed(1)}, author ${x.author}`, x.scientist_mark !== 'none' ? `, marked ${x.scientist_mark} by the scientist` : ''),
-    errorBox(error),
+    errorBox(error, { dismiss: true }),
     notice ? h('p', { class: 'notice', role: 'status' }, notice) : null,
     h('h2', null, 'Summary'), h('p', null, sourceText(x.summary, refs)),
     x.rationale ? [h('h2', null, 'Rationale'), h('p', null, sourceText(x.rationale, refs))] : null,
@@ -455,16 +459,34 @@ export function parseRoute(hash) {
   return { view: 'runs', page };
 }
 
-// What a failed load does to the page: a background poll keeps the view the member is reading
-// and tries again after a transient failure (network, timeout, rate limit, server error). A
-// permanent refusal (the run was deleted, access was lost, the session expired) and any load the
-// member asked for show the error instead.
-export function onLoadError(err, quiet) {
+// Whether two routes name the same view, page included.
+export function sameView(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+// Whether returning to the tab refreshes the view: a run view, unless the run shown is over.
+// `meta` is null when no run is on screen (still loading, or an error).
+export function refreshOnReturn(rt, meta) {
+  return rt.view === 'run' && !(meta && FINAL.includes(meta.state));
+}
+
+// What a failed load does to the page:
+// - 'keep': a background refresh failed transiently (network, timeout, rate limit, server error);
+//   the view stays and the refresh is tried again.
+// - 'replace': the error takes the view's place. Any load the member asked for, a permanent
+//   refusal (run deleted, access lost, session expired), or an error in the page itself, which
+//   has no status and would only repeat.
+// - 'beside': as 'replace', but a form is being edited, so the error is shown next to it.
+export function onLoadError(err, quiet, editing = false) {
   if (!quiet) return 'replace';
-  const status = err && typeof err.status === 'number' ? err.status : 0;
-  if (err && err.code === 'session_expired') return 'replace';
-  const transient = status === 0 || status === 408 || status === 429 || status >= 500;
-  return transient ? 'keep' : 'replace';
+  const status = err ? err.status : undefined;
+  if (status === 0 || status === 408 || status === 429 || status >= 500) return 'keep';
+  return editing ? 'beside' : 'replace';
+}
+
+// The wait before the next refresh, after this many failed refreshes in a row.
+export function pollDelay(failures) {
+  return Math.min(POLL_MS * 2 ** failures, MAX_POLL_MS);
 }
 
 // Runs one request per form at a time: a second submit while the first runs is ignored.

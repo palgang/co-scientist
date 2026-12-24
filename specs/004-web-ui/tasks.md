@@ -51,6 +51,18 @@
 - [x] T020 Full local sequence
 - [x] T021 Deploy to the GCP project and open the UI through IAP (needs a member who can sign in)
 
+## Phase 9: Error handling polish (#35)
+
+Tests first, in `tests/ui/js/`; the rules are in [contracts/ui.md](./contracts/ui.md).
+
+- [x] T022 Retry only transient failures: an error in the page itself is shown, an unreadable answer counts as a network failure
+- [x] T023 Returning to the tab does not reload a run that is over
+- [x] T024 A refused request's message can be dismissed, and is not drawn over another view
+- [x] T025 A permanent error during a background refresh leaves a form being edited in place
+- [x] T026 Back off polling after consecutive failures
+- [x] T027 Test that `index.html` has nothing inline for the content security policy to block
+- [x] T028 Extend `tests/ui/walkthrough.mjs` with T022–T026 and run it
+
 ## Dependencies
 
-Setup → Foundational → US1 → US2 → US3 → US4 → US5 → Polish.
+Setup → Foundational → US1 → US2 → US3 → US4 → US5 → Polish → Error handling polish.

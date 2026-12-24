@@ -81,3 +81,12 @@ test('a 204 has no body', async () => {
   const api = createApi(fakeFetch([{ status: 204, body: null }]));
   assert.equal(await api.remove('hr_1'), null);
 });
+
+test('an unreadable answer is a network failure, unless its status already says what went wrong', async () => {
+  const cut = (status) => async () => ({
+    ok: status < 300, status, type: 'basic', headers: { get: () => 'application/json' },
+    json: async () => { throw new SyntaxError('Unexpected end of JSON input'); },
+  });
+  await assert.rejects(createApi(cut(200)).runs(), (e) => e instanceof ApiError && e.code === 'network' && e.status === 0);
+  await assert.rejects(createApi(cut(404)).runs(), (e) => e instanceof ApiError && e.status === 404);
+});

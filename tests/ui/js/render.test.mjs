@@ -333,3 +333,13 @@ test('sources show their type, retraction and DOI check; reviews their evidence 
   assert.ok(headings.includes('full review by agent: pass · evidence: moderate'), headings.join(' | '));
   assert.ok(headings.includes('initial review by agent: pass'), headings.join(' | '));
 });
+
+test("a refused request's message can be dismissed; a page error and an expired session cannot", () => {
+  const err = new ApiError(409, 'conflict', 'The run is already paused');
+  const dismiss = (node) => all(node, (n) => n.attrs && n.attrs['data-action'] === 'dismiss').length;
+  assert.equal(dismiss(r.runView({ me: ANN, detail: { meta: meta(), status: null }, error: err })), 1);
+  assert.equal(dismiss(r.hypothesisView({ me: ANN, meta: meta(), detail, tournament, rows, error: err })), 1);
+  assert.equal(dismiss(r.newRunView({ settings, error: err })), 1);
+  assert.equal(dismiss(r.errorBox(err)), 0, 'an error shown instead of a view leaves nothing to return to');
+  assert.equal(dismiss(r.runView({ me: ANN, detail: { meta: meta(), status: null }, error: new SessionExpired() })), 0);
+});

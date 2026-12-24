@@ -13,7 +13,11 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
-page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+// The browser logs every failed response; those this script fakes below are expected.
+let faking = false;
+page.on('console', (m) => {
+  if (m.type() === 'error' && !(faking && m.text().startsWith('Failed to load resource'))) errors.push(m.text());
+});
 const shot = (name) => page.screenshot({ path: `${out}/${name}.png`, fullPage: true });
 const step = (msg) => console.log(`✓ ${msg}`);
 
@@ -32,6 +36,65 @@ await page.getByText('Waiting for the run to be planned').waitFor();
 await page.getByRole('button', { name: 'Pause' }).waitFor();
 await page.locator('summary', { hasText: 'Add your own hypothesis' }).click();
 await shot('2b-submitted'); step('submitted a goal and landed on its progress view');
+
+// Error handling (contracts/ui.md). The run stays queued, so its view refreshes every 3 s.
+const check = (ok, msg) => { if (!ok) throw new Error(msg); };
+const fake = (url, status, message) => page.route(url, (route) => route.fulfill({
+  status, contentType: 'application/json', body: JSON.stringify({ error: 'faked', message }),
+}));
+const runUrl = page.url();
+const runApi = `${base}/api/runs/${runUrl.split('/').pop()}`;
+const refreshed = () => page.waitForResponse((res) => res.url() === runApi);
+const alert = page.getByRole('alert');
+const live = page.locator('#live');
+const idea = page.getByLabel('Hypothesis', { exact: true });
+const openForm = () => page.locator('summary', { hasText: 'Add your own hypothesis' }).click();
+faking = true;
+
+await fake(`${runApi}/steer`, 409, 'Refused for the walkthrough');
+await idea.fill('Suberin lamellae thicken first');
+await page.getByRole('button', { name: 'Add hypothesis' }).click();
+await alert.getByText('Refused for the walkthrough').waitFor();
+await refreshed(); await refreshed();
+check(await alert.isVisible(), 'the refusal disappeared on a background refresh');
+await shot('2c-refused');
+await alert.getByRole('button', { name: 'Dismiss' }).click();
+await refreshed(); await refreshed();
+check((await alert.count()) === 0, 'the dismissed refusal came back');
+check((await idea.inputValue()) === 'Suberin lamellae thicken first', 'dismissing lost the typed text');
+await page.unroute(`${runApi}/steer`); step('a refusal stays until dismissed, and keeps the typed text');
+
+let release;
+const held = new Promise((done) => { release = done; });
+await page.route(`${runApi}/pause`, async (route) => {
+  await held;
+  await route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"faked","message":"Too late"}' });
+});
+await page.getByRole('button', { name: 'Pause' }).click();
+await page.goto(`${base}/#/`);
+await page.getByRole('heading', { name: 'Runs' }).waitFor();
+release();
+await live.getByText('Your last request did not go through: Too late').waitFor();
+check(await page.getByRole('heading', { name: 'Runs' }).isVisible(), 'a late refusal replaced another view');
+await page.unroute(`${runApi}/pause`); step('a refusal that arrives after moving on leaves the new view alone');
+
+await page.goto(runUrl);
+await page.getByRole('button', { name: 'Pause' }).waitFor();
+await fake(runApi, 503, 'Service unavailable');
+await live.getByText('Could not refresh').waitFor();
+check(await page.getByRole('button', { name: 'Pause' }).isVisible(), 'a transient failure replaced the view');
+await page.unroute(runApi);
+await live.getByText('Could not refresh').waitFor({ state: 'detached' });
+step('a transient failure keeps the view and recovers');
+
+await openForm();
+await idea.fill('Unsent text');
+await fake(runApi, 404, 'The run was deleted');
+await alert.getByText('This no longer exists').waitFor();
+check((await idea.inputValue()) === 'Unsent text', 'a permanent error discarded the form being edited');
+await shot('2d-error-beside-form'); step('a permanent error leaves the form being edited');
+await page.unroute(runApi);
+faking = false;
 
 await page.goto(`${base}/#/`);
 const completed = page.locator('tr[data-run]').filter({ hasText: 'Completed' }).first();

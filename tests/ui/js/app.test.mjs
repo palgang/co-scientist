@@ -19,10 +19,10 @@ test('a malformed link does not break routing', () => {
   assert.deepEqual(r.parseRoute('#/runs/hr_1?page=abc'), { view: 'run', id: 'hr_1', page: 1 });
 });
 
-test('a failed poll keeps the view and polls again; only an expired session replaces it', () => {
+test('a failed poll keeps the view and polls again; a permanent refusal replaces it', () => {
   const failure = new ApiError(503, 'unavailable', 'Service unavailable');
   assert.equal(r.onLoadError(failure, true), 'keep');
-  assert.equal(r.onLoadError(new TypeError('Failed to fetch'), true), 'keep');
+  assert.equal(r.onLoadError(new ApiError(0, 'network', 'The service could not be reached'), true), 'keep');
   assert.equal(r.onLoadError(new SessionExpired(), true), 'replace');
   assert.equal(r.onLoadError(failure, false), 'replace');
   // Permanent refusals are shown rather than retried every few seconds.
@@ -62,4 +62,45 @@ test('a load that finished after the member moved on neither draws nor polls', (
 
 test('a refresh skipped for an edited form keeps polling, so a finished run is still drawn', () => {
   assert.deepEqual(r.afterLoad({ mine: 2, current: 2, quiet: true, editing: true, poll: false }), { show: false, poll: true });
+});
+
+test('an error in the page itself is shown, not retried as a network failure', () => {
+  assert.equal(r.onLoadError(new TypeError("Cannot read properties of undefined (reading 'map')"), true), 'replace');
+  assert.equal(r.onLoadError(undefined, true), 'replace');
+});
+
+test('a permanent error during a background refresh leaves a form being edited in place', () => {
+  const gone = new ApiError(404, 'not_found', 'run hr_1 was deleted');
+  for (const err of [gone, new SessionExpired(), new TypeError('bug')]) {
+    assert.equal(r.onLoadError(err, true, true), 'beside');
+    assert.equal(r.onLoadError(err, true, false), 'replace');
+    assert.equal(r.onLoadError(err, false, true), 'replace', 'a load the member asked for shows its error');
+  }
+  assert.equal(r.onLoadError(new ApiError(503, 'unavailable', 'x'), true, true), 'keep');
+});
+
+test('polling backs off while refreshes keep failing', () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(r.pollDelay), [3000, 6000, 12000, 24000, 48000, 60000, 60000]);
+  assert.equal(r.pollDelay(5000), 60000, 'a long outage does not overflow');
+});
+
+test('returning to the tab refreshes a run view unless the run is over', () => {
+  const run = { view: 'run', id: 'hr_1', page: 1 };
+  for (const state of ['queued', 'running', 'between_segments', 'paused', 'stopped']) {
+    assert.equal(r.refreshOnReturn(run, { state }), true, state);
+  }
+  for (const state of ['completed', 'refused', 'failed', 'deleted']) {
+    assert.equal(r.refreshOnReturn(run, { state }), false, state);
+  }
+  assert.equal(r.refreshOnReturn(run, null), true, 'nothing shown yet, or an error: try again');
+  assert.equal(r.refreshOnReturn({ view: 'hypothesis', id: 'hr_1', hid: 'h' }, { state: 'running' }), false);
+  assert.equal(r.refreshOnReturn({ view: 'runs', page: 1 }, null), false);
+});
+
+test('the outcome of a request belongs to the view it was sent from', () => {
+  const at = r.parseRoute('#/runs/hr_1');
+  assert.equal(r.sameView(at, r.parseRoute('#/runs/hr_1')), true);
+  for (const hash of ['#/runs/hr_1/tournament', '#/runs/hr_1/h/h1', '#/runs/hr_1?page=2', '#/runs/hr_2', '#/']) {
+    assert.equal(r.sameView(at, r.parseRoute(hash)), false, hash);
+  }
 });
