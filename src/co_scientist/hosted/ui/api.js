@@ -37,7 +37,13 @@ export function createApi(fetchImpl = globalThis.fetch.bind(globalThis), base = 
     if (response.type === 'opaqueredirect' || response.status === 401) throw new SessionExpired();
     if (response.status === 204) return null;
     const isJson = (response.headers.get('content-type') || '').includes('application/json');
-    const data = isJson ? await response.json() : null;
+    let data = null;
+    try {
+      if (isJson) data = await response.json();
+    } catch (err) {
+      // The answer was cut short. A refusal still has its status; a success has lost its content.
+      if (response.ok) throw new ApiError(0, 'network', `The service's answer could not be read (${err.message}).`);
+    }
     if (!response.ok) {
       const code = (data && data.error) || `http_${response.status}`;
       const message = (data && data.message) || `The request failed (HTTP ${response.status}).`;

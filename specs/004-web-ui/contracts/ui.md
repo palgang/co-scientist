@@ -25,9 +25,25 @@ Rules:
 - `401` or an IAP redirect: "Your session expired" with a link that reloads the view.
 - `404` on a run: "This run no longer exists" (deleted meanwhile).
 - Lists over 50 rows are paginated.
-- A background refresh that fails transiently (network, timeout, rate limit, server error) keeps the
-  view on screen, says so in the live region and tries again at the next interval. A permanent
-  refusal (expired session, lost access, deleted run) replaces the view with its message.
+- A background refresh that fails transiently (network, an unreadable answer, timeout, rate limit,
+  server error) keeps the view on screen, says so in the live region and tries again. The message
+  goes away when a refresh succeeds. Healthy refreshes stay 3 s apart (SC-C03); after each failure
+  in a row the wait doubles, up to 60 s, and the first success returns it to 3 s.
+- A permanent refusal (expired session, lost access, deleted run) replaces the view with its
+  message. So does an error in the page itself: repeating the request would not fix it, so it is
+  not retried.
+- While a form is being edited, such an error is shown directly above that form instead, the typed
+  text stays, and background refreshes stop.
+- Returning to the tab refreshes a run view at once, except when the run shown is completed,
+  refused, failed or deleted. Paused and stopped runs are refreshed, since another member may have
+  resumed them.
+- A refused request's message stays across background refreshes until the member dismisses it, acts
+  again or opens another view: it does not disappear by itself, so it cannot be missed. Dismissing
+  it keeps the typed text. It is drawn only on the view the request was sent from; if the member
+  has moved on by the time the answer arrives, the outcome is given in the live region and the view
+  they are reading is left alone.
+- `index.html` has no inline script, style or event handler: the content security policy blocks
+  them without a visible error.
 - A form or control sends one request at a time: a second submit while the first runs is ignored.
 - A malformed link opens its view with the text as given; the API then answers "not found".
 - Source ids inside record text are shown as source titles and research directions by name, never
