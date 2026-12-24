@@ -6,13 +6,14 @@ name: Project status
 # scripts/project_status.py; setup (token, variables) is in docs/development.md, "Project board
 # status". Not a required check: a failure here never blocks a merge.
 #
-# pull_request_target, not pull_request: the job runs the default branch's copy of this workflow
-# and script, never the pull request's, so a pull request cannot change the code that holds
-# PROJECT_TOKEN, and pull requests from forks are handled too. For that to stay safe, this job
-# must never check out, install or run anything from the pull request. The pull request's
-# description is read from the event payload as data only.
+# pull_request, not pull_request_target: GitHub blocks pull_request_target by default in public
+# repositories since 2026-12-02 (the run ends in a startup failure). With pull_request, the job
+# runs the pull request's own copy of this workflow and script, so the token is available to
+# whoever can push a branch to this repository; CODEOWNERS covers both files. Pull requests from
+# forks and from Dependabot get no secrets: for them the job passes with a warning and changes
+# nothing. The pull request's description is read from the event payload as data only.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, edited, ready_for_review, converted_to_draft, closed]
   issues:
     types: [assigned]
@@ -35,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # The default branch only (the pull_request_target default), and only the script.
+      # Only the script: nothing else from the repository is checked out, installed or run.
       - name: Check out the script
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
