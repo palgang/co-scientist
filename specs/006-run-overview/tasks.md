@@ -39,6 +39,11 @@ None: no new dependency, module or configuration.
 - [x] T013 Full local sequence (`docs/development.md`)
 - [x] T014 Browser check against the local API with fake data, screenshot in the PR
 
+## Phase 7: Use the page width (FR-010)
+
+- [x] T015 Render test in `tests/ui/js/render.test.mjs`: a direction's summary and its hypotheses and experiments are separate parts, and empty parts leave no gap
+- [x] T016 Lay out the overview section in `src/co_scientist/hosted/ui/render.js` and `styles.css`; browser check at wide, laptop and phone widths
+
 ## Dependencies
 
 Foundational (T001–T005) → US1 → US2 → US3 → Polish. US2 and US3 touch the same function as US1,
