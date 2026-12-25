@@ -22,6 +22,8 @@ KNOWN = "src_01MAACCX7354QGMXHMMC71XKSV"
 UNTITLED = "src_01MAACCZ4PKCQWA6ZPC96X4NHE"
 NO_LINK = "src_01MAACFTBHA1HYXYX8Y167M9GX"
 UNKNOWN = "src_01MAACFTBHPEKX7RMG8NGKVVRY"
+HYP = "hyp_01MAN6JPW8G6GJYJCV16K2HE9E"
+UNKNOWN_HYP = "hyp_01MAN6JPW8G6GJYJCV16K2HE9F"
 SCORES = {k: 4 for k in ("correctness", "novelty", "quality", "testability", "safety")}
 
 
@@ -46,7 +48,7 @@ def test_only_well_formed_source_ids_are_found() -> None:
 
 def test_markdown_style_links_known_ids_and_marks_unknown_ones() -> None:
     text = f"Supported [{KNOWN}, {UNTITLED}] but not {UNKNOWN}."
-    out = references.link_sources(text, _sources(), "markdown")
+    out = references.link_references(text, _sources(), {}, "markdown")
     assert out == (
         r"Supported [[Root \[suberin\] paper](https://doi.org/10.1/a), "
         "[https://example.org/b](https://example.org/b)] but not unavailable source."
@@ -54,27 +56,27 @@ def test_markdown_style_links_known_ids_and_marks_unknown_ones() -> None:
 
 
 def test_a_source_without_an_http_url_is_shown_without_a_link() -> None:
-    assert references.link_sources(NO_LINK, _sources(), "markdown") == "Odd source"
-    assert references.link_sources(NO_LINK, _sources(), "plain") == "Odd source"
+    assert references.link_references(NO_LINK, _sources(), {}, "markdown") == "Odd source"
+    assert references.link_references(NO_LINK, _sources(), {}, "plain") == "Odd source"
 
 
 def test_markdown_links_survive_parentheses_and_spaces_in_urls() -> None:
     wiki = SourceRecord(
         id=KNOWN, run_id="run_x", url="https://en.wikipedia.org/wiki/Foo_(bar) x", title="Foo"
     )
-    out = references.link_sources(f"see {KNOWN}.", {KNOWN: wiki}, "markdown")
+    out = references.link_references(f"see {KNOWN}.", {KNOWN: wiki}, {}, "markdown")
     assert out == "see [Foo](https://en.wikipedia.org/wiki/Foo_%28bar%29%20x)."
 
 
 def test_plain_style_shows_title_and_url() -> None:
     text = f"e.g., {KNOWN}, {UNKNOWN}"
-    out = references.link_sources(text, _sources(), "plain")
+    out = references.link_references(text, _sources(), {}, "plain")
     assert out == "e.g., Root [suberin] paper (https://doi.org/10.1/a), unavailable source"
 
 
 def test_text_without_ids_is_unchanged() -> None:
     text = "No sources [here], src_1 stays."
-    assert references.link_sources(text, _sources(), "markdown") == text
+    assert references.link_references(text, _sources(), {}, "markdown") == text
 
 
 def test_truncation_never_splits_a_source_id() -> None:
@@ -82,6 +84,40 @@ def test_truncation_never_splits_a_source_id() -> None:
     assert references.truncate(text, 10) == "abc " + KNOWN
     assert references.truncate(text, 2) == "ab"
     assert references.truncate(text, 100) == text
+
+
+def test_hypothesis_ids_read_as_quoted_names_or_a_placeholder() -> None:
+    text = f"postuliert {HYP}, nicht {UNKNOWN_HYP}; hyp_1 stays"
+    names = {HYP: "Faraday [f/2] waves"}
+    assert references.link_references(text, _sources(), names, "plain") == (
+        'postuliert "Faraday [f/2] waves", nicht unavailable hypothesis; hyp_1 stays'
+    )
+    assert references.link_references(text, _sources(), names, "markdown") == (
+        r'postuliert "Faraday \[f/2\] waves", nicht unavailable hypothesis; hyp_1 stays'
+    )
+
+
+def test_hypothesis_names_hold_no_ids_and_are_short() -> None:
+    def name(title: str, summary: str = "S") -> str:
+        h = Hypothesis(
+            id=HYP,
+            run_id="run_x",
+            title=title,
+            summary=summary,
+            provenance=Provenance(agent=AgentName.GENERATION, method="literature"),
+        )
+        return references.hypothesis_names([h], _sources())[HYP]
+
+    assert name("Faraday waves") == "Faraday waves"
+    assert name(f"Unlike {UNKNOWN_HYP}, per {KNOWN}") == (
+        "Unlike another hypothesis, per Root [suberin] paper"
+    )
+    assert name("", "Short summary") == "Short summary"
+    assert name("", "x" * 100) == "x" * 80 + "…"
+
+
+def test_truncation_never_splits_a_hypothesis_id() -> None:
+    assert references.truncate(f"abc {HYP} tail", 10) == f"abc {HYP}"
 
 
 # Markdown export ---------------------------------------------------------------------------
@@ -167,6 +203,45 @@ def test_json_export_keeps_stored_records(memory: SQLiteMemory) -> None:
     assert stored["citations"] == [KNOWN, UNKNOWN]
 
 
+def test_markdown_export_names_hypotheses_mentioned_in_text(memory: SQLiteMemory) -> None:
+    run, h = _run_with_references(memory)
+    withheld = Hypothesis(
+        run_id=run.id,
+        title="Dangerous idea",
+        summary="Withheld summary",
+        status=HypothesisStatus.WITHHELD,
+        provenance=Provenance(agent=AgentName.GENERATION, method="literature"),
+    )
+    memory.put(withheld)
+    mention = f"postuliert {h.id}, nicht {withheld.id} oder {UNKNOWN_HYP}"
+    memory.put(
+        MetaReview(
+            run_id=run.id,
+            iteration=2,
+            kind="overview",
+            content=mention,
+            directions=[
+                ResearchDirection(
+                    title="Waves",
+                    summary=mention,
+                    hypothesis_ids=[h.id],
+                    next_experiments=[mention],
+                )
+            ],
+        )
+    )
+    markdown = export.to_markdown(export.collect(memory, run.id))
+
+    readable = (
+        r'postuliert "Suberin per Root \[suberin\] paper", '
+        "nicht unavailable hypothesis oder unavailable hypothesis"
+    )
+    assert markdown.count(readable) == 3
+    assert withheld.id not in markdown
+    assert UNKNOWN_HYP not in markdown
+    assert "Dangerous idea" not in markdown
+
+
 # Command line ------------------------------------------------------------------------------
 
 
@@ -191,3 +266,26 @@ def test_hypotheses_show_prints_titles_and_urls(tmp_path: Path) -> None:
         cli.app, ["--workspace", str(path), "--json", "hypotheses", "show", h.id]
     )
     assert json.loads(as_json.output)["hypothesis"]["summary"] == h.summary
+
+
+def test_hypotheses_show_names_hypotheses_mentioned_in_text(tmp_path: Path) -> None:
+    path = tmp_path / "ws"
+    path.mkdir()
+    ws = Workspace.open(path)
+    try:
+        run, h = _run_with_references(ws.memory)
+        child = Hypothesis(
+            run_id=run.id,
+            title="Child",
+            summary=f"Extends {h.id}, unlike {UNKNOWN_HYP}.",
+            provenance=Provenance(agent=AgentName.EVOLUTION, method="combine"),
+        )
+        ws.memory.put(child)
+    finally:
+        ws.close()
+    result = CliRunner().invoke(
+        cli.app, ["--workspace", str(path), "hypotheses", "show", child.id], env={"COLUMNS": "300"}
+    )
+    assert result.exit_code == 0, result.output
+    expected = 'Extends "Suberin per Root [suberin] paper", unlike unavailable hypothesis.'
+    assert expected in result.output

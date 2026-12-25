@@ -20,9 +20,8 @@ from co_scientist.models.run import Run
 from co_scientist.models.telemetry import ModelCallRecord, SourceRecord
 from co_scientist.models.tournament import Cluster, MetaReview, TournamentMatch, current_clusters
 from co_scientist.references import (
-    SOURCE_ID,
-    UNAVAILABLE_SOURCE,
-    link_sources,
+    hypothesis_names,
+    link_references,
     markdown_url,
     truncate,
 )
@@ -48,6 +47,7 @@ class RunExport:
     overview: MetaReview | None
     feedback: list[MetaReview]
     non_eu: list[dict[str, Any]]
+    names: dict[str, str]  # what text calls each visible hypothesis (specs/005 FR-R07)
 
 
 def non_eu_processing(calls: list[ModelCallRecord]) -> list[dict[str, Any]]:
@@ -102,6 +102,7 @@ def collect(memory: ContextMemory, run_id: str) -> RunExport:
         overview=overviews[-1] if overviews else None,
         feedback=[m for m in metas if m.kind != OVERVIEW],
         non_eu=non_eu_processing(memory.list(ModelCallRecord, run_id=run_id)),
+        names=hypothesis_names(visible, sources),
     )
 
 
@@ -202,16 +203,15 @@ def to_json(data: RunExport, hide_connections: bool = False) -> str:
 def _citation(data: RunExport, ref: str) -> str:
     source = data.sources.get(ref)
     if source is None:
-        shown = UNAVAILABLE_SOURCE if SOURCE_ID.fullmatch(ref) else ref
-        return f"{shown} (unverified: not retrieved during the run)"
+        return f"{_readable(data, ref)} (unverified: not retrieved during the run)"
     title = source.title or source.url or source.id
     shown = f"[{title}]({markdown_url(source.url)})" if source.url else title
     return f"{shown} ({source_facts(source)})"
 
 
 def _readable(data: RunExport, text: str) -> str:
-    """Model-written text with source ids shown as links (specs/005)."""
-    return link_sources(text, data.sources, "markdown")
+    """Model-written text with source and hypothesis ids shown by name (specs/005)."""
+    return link_references(text, data.sources, data.names, "markdown")
 
 
 def to_markdown(data: RunExport) -> str:

@@ -309,6 +309,56 @@ test('source ids in the overview and feedback read as their titles (specs/006 FR
   assert.equal(links.filter(([href, t]) => href === 'https://doi.org/10.1/x' && t === 'Root paper').length, 3);
 });
 
+// Hypothesis mentions (specs/005 US4).
+const HYP = 'hyp_01MAN6JPW8G6GJYJCV16K2HE9E';
+const UNTITLED_HYP = 'hyp_01MAN6JPW8G6GJYJCV16K2HE9G';
+const LOST_HYP = 'hyp_01MAN6JPW8G6GJYJCV16K2HE9F';
+const mention = `postuliert ${HYP}, ${UNTITLED_HYP} und ${LOST_HYP}`;
+const hypRows = [
+  { ...rows[0], id: HYP, title: `Faraday waves, unlike ${UNTITLED_HYP}` },
+  { ...rows[1], id: UNTITLED_HYP, rank: null, status: 'rejected', title: '', summary: 'x'.repeat(100) },
+];
+const mentions = (node) => {
+  assert.doesNotMatch(text(node), /hyp_01/);
+  for (const a of all(node, (n) => n.tag === 'a')) assert.equal(all(a, (n) => n !== a && n.tag === 'a').length, 0);
+  return {
+    titled: all(node, (n) => n.tag === 'a' && n.attrs.href === `#/runs/hr_1/h/${HYP}` && text(n) === 'Faraday waves, unlike another hypothesis').length,
+    untitled: all(node, (n) => n.tag === 'a' && n.attrs.href === `#/runs/hr_1/h/${UNTITLED_HYP}` && text(n) === `${'x'.repeat(80)}…`).length,
+    lost: text(node).split(r.UNAVAILABLE_HYPOTHESIS).length - 1,
+    lostLinks: all(node, (n) => n.tag === 'a' && String(n.attrs.href).includes(LOST_HYP)).length,
+  };
+};
+
+test('hypothesis ids in the overview and feedback read as linked titles', () => {
+  const cited = {
+    overview: { ...overview.overview, content: mention, directions: [{ title: `About ${HYP}`, summary: mention, hypothesis_ids: [], next_experiments: [mention] }] },
+    feedback: { ...overview.feedback, content: mention },
+  };
+  const node = r.runView({ me: ANN, detail: { meta: meta({ state: 'completed' }), status }, rows: hypRows, sources: runSources, overview: cited });
+  assert.deepEqual(mentions(section(node)), { titled: 4, untitled: 4, lost: 4, lostLinks: 0 });
+  assert.ok(text(section(node)).includes('About Faraday waves'));
+  mentions(node);
+});
+
+test('hypothesis ids in hypothesis text, reviews and debates read as linked titles', () => {
+  const x = {
+    ...detail,
+    hypothesis: { ...detail.hypothesis, summary: mention, rationale: mention, experiment: mention },
+    reviews: [{ ...detail.reviews[0], critique: mention }],
+    matches: [{ ...detail.matches[0], transcript: mention }],
+  };
+  const node = r.hypothesisView({ me: BOB, meta: meta(), detail: x, tournament, rows: hypRows, sources: runSources });
+  assert.deepEqual(mentions(node), { titled: 5, untitled: 5, lost: 5, lostLinks: 0 });
+});
+
+test('a debate on the tournament page names unranked hypotheses too, and the leaderboard omits them', () => {
+  const t = { ...tournament, matches: [{ ...detail.matches[0], transcript: mention }] };
+  const node = r.tournamentView({ meta: meta(), tournament: t, rows: hypRows, sources: runSources });
+  assert.deepEqual(mentions(node), { titled: 1, untitled: 1, lost: 1, lostLinks: 0 });
+  const board = all(node, (n) => n.attrs && n.attrs['aria-label'] === 'Leaderboard')[0];
+  assert.equal(all(board, (n) => n.tag === 'a').length, 1);
+});
+
 // specs/007 FR-016, contracts/display.md: source type, retraction, DOI check and evidence strength.
 test('sources show their type, retraction and DOI check; reviews their evidence strength', () => {
   const labelled = {

@@ -48,9 +48,9 @@ every member through hypothesis details and exports.
 ## Design
 
 - `src/co_scientist/references.py`: `SOURCE_ID` pattern, `source_ids_in(text)`,
-  `link_sources(text, sources, style)` with `markdown` and `plain` styles, `truncate(text, n)` that
+  `link_references(text, sources, names, style)` with `markdown` and `plain` styles, `truncate(text, n)` that
   never splits an id, `direction_label(label, position)`, `UNAVAILABLE_SOURCE`.
-- `export.to_markdown`: apply `link_sources` to titles, summaries, rationale, experiment, review
+- `export.to_markdown`: apply `link_references` to titles, summaries, rationale, experiment, review
   critiques (after id-safe truncation), research overview and directions; `_citation` shows
   "unavailable source" for an unknown well-formed id.
 - `cli.hypotheses show`: apply the plain style to text fields and review critiques, resolving
@@ -60,6 +60,15 @@ every member through hypothesis details and exports.
 - UI: `api.sources(id)`; `render.js` gets `sourceText(text, refs)` (nodes with links) and
   `plainSources(text, refs)` (string), and `directionName(cluster, index)`; views take a `sources`
   list. `app.js` loads sources with the run, tournament and hypothesis views.
+
+### Hypothesis mentions (US4, added 2026-12-25)
+
+The same substitution also covers `hyp_` ids. `references.link_references` (formerly `link_sources`)
+takes the names of the hypotheses that may be shown, built by `references.hypothesis_names`; the
+export passes its visible hypotheses and the CLI those not withheld. In `render.js` one map holds
+both kinds of reference, and hypotheses come from the rows the views already load; the tournament
+view now loads all visible hypotheses, not only ranked ones, so that debates resolve. No API, prompt,
+record or schema change; the Constitution Check above is unaffected.
 
 ## Project Structure
 

@@ -28,6 +28,12 @@
 - [x] T009 [P] Docs: 003 API contract row, 004 UI contract notes, `README.md` if user-visible text is described there
 - [x] T010 Full local sequence
 
+## Phase 5: US4 — Hypothesis mentions (P1)
+
+- [x] T011 [US4] Failing tests: helper, Markdown export (withheld and unknown ids included), `hypotheses show`, in `tests/unit/test_references.py`; overview, feedback, hypothesis and tournament pages in `tests/ui/js/render.test.mjs`
+- [x] T012 [US4] Implement in `references.py`, `export.py`, `cli.py`, `render.js` and `app.js`
+- [x] T013 [US4] Docs: 004 and 006 UI contracts, `README.md`; full local sequence
+
 ## Dependencies
 
-T001 → T002 → (T005, T007); T003 → T004 → T006. T009, T010 last.
+T001 → T002 → (T005, T007); T003 → T004 → T006. T009, T010 last. T011 → T012 → T013.
