@@ -17,6 +17,11 @@ Section contents, for a planned run:
    research overview." for completed and failed runs.
 3. With feedback: an `h3` "Latest meta-review feedback (iteration N)" and its text.
 
+Layout (FR-010): where two columns of at least 24rem fit, the overview text and the feedback flow in
+two columns, and each direction shows its summary on the left and its hypotheses and next
+experiments on the right; a part without a neighbour takes the whole width. Otherwise everything
+stacks in one column, in the order above.
+
 All text is shown as text, with line breaks kept; source and hypothesis ids in it are shown by title and linked, as
 [specs/005](../../005-readable-references/contracts/api.md) does elsewhere. No section before planning or for a refused
 run.

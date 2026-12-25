@@ -131,6 +131,10 @@ arrives.
 - **FR-008**: While the run is active, the feedback and overview MUST refresh with the rest of the
   page, without a manual reload.
 - **FR-009**: Tests MUST be offline, against a stub API or a local workspace.
+- **FR-010**: On a wide page the overview and feedback MUST use the full width of the page's content
+  area while keeping lines short enough to read: long text in two columns, and each direction's
+  summary beside its hypotheses and next experiments. On a page too narrow for two columns
+  the section MUST stack in one, without scrolling sideways itself.
 
 ### Key Entities
 

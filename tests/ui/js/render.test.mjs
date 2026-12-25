@@ -192,6 +192,20 @@ test('a finished run shows its overview, directions, linked hypotheses and next 
   assert.equal(r.findAll(s, (n) => n.tag === 'ul').length, 2);
 });
 
+test('a direction puts its summary beside its hypotheses and experiments (specs/006 FR-010)', () => {
+  const directions = [
+    ...overview.overview.directions,
+    { title: 'No summary', summary: '', hypothesis_ids: ['hyp_a'], next_experiments: [] },
+    { title: 'Title only', summary: '', hypothesis_ids: [], next_experiments: [] },
+  ];
+  const node = r.runView({ me: BOB, detail: { meta: meta({ state: 'completed' }), status }, rows, overview: { overview: { ...overview.overview, directions }, feedback: null } });
+  const bodies = r.findAll(section(node), (n) => n.attrs && n.attrs.class === 'direction');
+  // One child per filled part, so a part without a neighbour gets the whole width.
+  assert.deepEqual(bodies.map((b) => b.children.map((c) => c.tag)), [['p', 'div'], ['p'], ['div']]);
+  assert.match(r.textOf(bodies[0].children[0]), /Suberin and lignin/);
+  assert.match(r.textOf(bodies[0].children[1]), /Suberin shift.*Suggested next experiments.*Stain roots/);
+});
+
 test('without an overview the section says why', () => {
   for (const state of ['queued', 'running', 'between_segments', 'paused', 'stopped']) {
     const node = r.runView({ me: ANN, detail: { meta: meta({ state }), status }, rows, overview: { overview: null, feedback: null } });

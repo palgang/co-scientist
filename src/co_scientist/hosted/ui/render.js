@@ -373,14 +373,19 @@ function overviewSection(m, data, rows, refs) {
   const titles = new Map(rows.map((x) => [x.id, plainSources(x.title || x.summary, refs)]));
   const o = data && data.overview;
   const f = data && data.feedback;
-  const direction = (d) => [
-    h('h3', null, plainSources(d.title, refs)),
-    d.summary ? h('p', { class: 'prose' }, sourceText(d.summary, refs)) : null,
+  const details = (d) => [
     d.hypothesis_ids.length ? h('ul', { 'aria-label': `Hypotheses for ${plainSources(d.title, refs)}` }, d.hypothesis_ids.map((hid) =>
       h('li', null, h('a', { href: hypHref(m.id, hid) }, titles.get(hid) || hid), ' ', unverifiedLabel()))) : null,
     d.next_experiments.length ? [h('p', null, 'Suggested next experiments:'),
       h('ul', { 'aria-label': `Next experiments for ${plainSources(d.title, refs)}` }, d.next_experiments.map((e) => h('li', null, sourceText(e, refs))))] : null,
   ];
+  const direction = (d) => {
+    const parts = [
+      d.summary ? h('p', { class: 'prose' }, sourceText(d.summary, refs)) : null,
+      d.hypothesis_ids.length || d.next_experiments.length ? h('div', null, details(d)) : null,
+    ].filter(Boolean);
+    return [h('h3', null, plainSources(d.title, refs)), parts.length ? h('div', { class: 'direction' }, parts) : null];
+  };
   return h('section', { 'aria-labelledby': 'overview-h', class: 'overview' },
     h('h2', { id: 'overview-h' }, 'Research overview'),
     o ? [h('p', { class: 'prose' }, sourceText(o.content, refs)), o.directions.map(direction)]
