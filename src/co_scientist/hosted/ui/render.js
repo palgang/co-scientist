@@ -406,6 +406,14 @@ function resumeForm(offer, values) {
 const raiseLine = (x) => h('li', null,
   `Cost limit raised from ${usd(x.previous_usd)} to ${usd(x.new_usd)} USD by ${x.by}, ${x.created_at.slice(0, 16).replace('T', ' ')} UTC`);
 
+// Why tasks failed (specs/001 FR-027). A task can fail without any failed model call.
+function failuresBlock(failures) {
+  if (!failures.length) return null;
+  return [h('h3', { id: 'failures-h' }, 'Why tasks failed'),
+    h('ul', { 'aria-labelledby': 'failures-h' }, failures.map((f) =>
+      h('li', null, `${f.agent}${f.kind ? ` (${f.kind})` : ''}: ${f.reason} (${f.count} ${f.count === 1 ? 'task' : 'tasks'})`)))];
+}
+
 export function runView({ me, detail, rows = [], sources = [], overview = null, page = 1, error = null, notice = null, values = {} }) {
   const m = detail.meta;
   const s = detail.status;
@@ -439,6 +447,7 @@ export function runView({ me, detail, rows = [], sources = [], overview = null, 
       table('Budget', ['Limit', 'Used', 'Left', 'Total'], s.budget.map((b) => h('tr', null, h('td', null, b.limit), h('td', { class: 'num' }, b.used), h('td', { class: 'num' }, b.left), h('td', { class: 'num' }, b.total)))),
       table('Tasks by agent', ['Agent', 'Queued', 'Running', 'Done', 'Failed'], Object.entries(s.tasks).map(([agent, t]) =>
         h('tr', null, h('td', null, agent), h('td', { class: 'num' }, t.queued || 0), h('td', { class: 'num' }, t.running || 0), h('td', { class: 'num' }, t.done || 0), h('td', { class: 'num' }, t.failed || 0)))),
+      failuresBlock(s.task_failures || []),
       h('p', null, `Model calls: ${s.model_calls.total} (${s.model_calls.failed} failed, ${s.model_calls.unknown_cost} of unknown cost)`),
       s.non_eu_processing.length ? h('div', { class: 'non-eu-box' }, h('h3', null, 'Non-EU processing'),
         h('ul', null, s.non_eu_processing.map((n) => h('li', null, `${n.model} in ${n.location}: ${n.calls} calls`)))) : null,

@@ -987,7 +987,10 @@ class Supervisor:
         # can pause a run that is ending.
         with self.memory.transaction():
             self._apply_controls(state, finishing=True)
-            self._close_unreviewed(state)
+            if status == RunStatus.COMPLETED:
+                # A stopped run can be resumed, so its unreviewed hypotheses keep their queued
+                # reviews and are reviewed then (FR-014).
+                self._close_unreviewed(state)
             state.run.transition(status, message)
             state.run.stop_reason = reason
             self.memory.put(state.run)
@@ -1043,7 +1046,7 @@ class Supervisor:
         """Close work the scientist added while the run was finishing.
 
         The overview is written outside the terminal lock, because it calls a model, so a
-        hypothesis can be added during it. A finished run never executes again, and a
+        hypothesis can be added during it. A completed run never executes again, and a
         hypothesis nobody will ever review cannot compete, so it is closed here with a reason
         rather than left looking like a contender for good. This runs inside the terminal
         transaction, so nothing can be added after it.

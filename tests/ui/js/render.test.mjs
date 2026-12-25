@@ -393,3 +393,16 @@ test("a refused request's message can be dismissed; a page error and an expired 
   assert.equal(dismiss(r.errorBox(err)), 0, 'an error shown instead of a view leaves nothing to return to');
   assert.equal(dismiss(r.runView({ me: ANN, detail: { meta: meta(), status: null }, error: new SessionExpired() })), 0);
 });
+
+test('the run page says why tasks failed (specs/001 FR-027)', () => {
+  const failures = [
+    { agent: 'meta_review', kind: 'feedback', reason: 'no budget left for this call', count: 2 },
+    { agent: 'ranking', kind: null, reason: 'ProviderError: <b>busy</b>', count: 1 },
+  ];
+  const page = (task_failures) => r.runView({ me: ANN, detail: { meta: meta(), status: { ...status, task_failures } }, rows });
+  const shown = r.textOf(page(failures));
+  assert.match(shown, /Why tasks failed/);
+  assert.match(shown, /meta_review \(feedback\): no budget left for this call \(2 tasks\)/);
+  assert.match(shown, /ranking: ProviderError: <b>busy<\/b> \(1 task\)/);
+  assert.doesNotMatch(r.textOf(page([])), /Why tasks failed/);
+});

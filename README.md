@@ -92,6 +92,9 @@ agent, task, model, endpoint host, token counts, duration and estimated cost (no
 has no pricing, as with a local model), and counted against the budget, so a run's cost can be
 audited afterwards. A failed call is recorded too, with its error and no cost.
 
+`status` also says why tasks failed. A task can fail without a failed model call, for example when no
+budget is left for it. Hypotheses still awaiting review when a run stops are reviewed on resume.
+
 A hypothesis you add is reviewed first, then competes like any other. Your reviews and marks are
 given to the meta-review agent in their own section, so they are never crowded out by the agents'
 own reviews. A review with `--verdict unsafe` withholds the hypothesis, keeping it out of the

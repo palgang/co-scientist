@@ -9,7 +9,9 @@ from typing import Any
 import pytest
 
 from co_scientist.memory.sqlite_store import SQLiteMemory
+from co_scientist.models.base import AgentName
 from co_scientist.models.run import BudgetRaise, Run, RunStatus, StopReason
+from co_scientist.models.telemetry import AgentTask, TaskStatus
 from co_scientist.supervisor.supervisor import Supervisor
 from tests.contract.test_cli_us3 import fake_providers, invoke, parse, planned_run
 
@@ -94,3 +96,26 @@ def test_a_raise_whose_run_did_not_start_is_not_asked_for_twice(
     assert run["stop_reason"] == StopReason.BUDGET.value
     assert run["usage"]["cost_usd"] > LIMIT * 1.05
     assert len(workspace(tmp_path).list(BudgetRaise)) == 1
+
+
+def test_status_says_why_tasks_failed(tmp_path: Path) -> None:
+    run_id = stopped_run(tmp_path)
+    memory = workspace(tmp_path)
+    for _ in range(2):
+        memory.put(
+            AgentTask(
+                run_id=run_id,
+                agent=AgentName.EVOLUTION,
+                status=TaskStatus.FAILED,
+                error="ProviderError: [quota] is used up",
+            )
+        )
+    memory.close()
+    shown = " ".join(invoke(tmp_path, "status", run_id, json_output=False).output.split())
+    assert "2 evolution failed: ProviderError: [quota] is used up" in shown
+    failures = parse(invoke(tmp_path, "status", run_id))["task_failures"]
+    assert {k: v for k, v in failures[-1].items() if k != "reason"} == {
+        "agent": "evolution",
+        "kind": None,
+        "count": 2,
+    }

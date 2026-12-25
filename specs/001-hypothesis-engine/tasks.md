@@ -168,6 +168,14 @@ review reaches the meta-review; no finished task reruns (SC-006).
 
 ---
 
+## Phase 8: Stopped runs keep unreviewed hypotheses, and status explains failed tasks
+
+- [x] T069 [US3] Test, then keep hypotheses awaiting review when a run stops but can be resumed (FR-014), in `tests/integration/test_budget_raise.py` and `src/co_scientist/supervisor/supervisor.py`
+- [x] T070 [US4] Tests, then `task_failures` in the status (FR-027), in `tests/unit/test_task_failures.py`, `src/co_scientist/views.py`, `src/co_scientist/cli.py` and `src/co_scientist/hosted/api.py`
+- [x] T071 [US4] Tests, then the reasons on the run page (FR-027), in `tests/ui/js/render.test.mjs` and `src/co_scientist/hosted/ui/render.js`
+
+---
+
 ## Dependencies & Execution Order
 
 - Setup (Phase 1) → Foundational (Phase 2) → user stories.
