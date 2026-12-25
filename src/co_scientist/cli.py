@@ -37,7 +37,7 @@ from co_scientist.providers.registry import (
     ProviderRegistry,
     plan_agents,
 )
-from co_scientist.references import link_sources, truncate
+from co_scientist.references import hypothesis_names, link_references, truncate
 from co_scientist.supervisor.supervisor import GoalRefusedError, Supervisor, run_configuration
 from co_scientist.workspace import Workspace
 
@@ -844,10 +844,17 @@ def hypotheses_show(hypothesis_id: str) -> None:
         emit(detail.payload())
         return
     run_sources = {s.id: s for s in ws.memory.list(SourceRecord, run_id=h.run_id)}
+    shown = [
+        x
+        for x in ws.memory.list(Hypothesis, run_id=h.run_id)
+        if x.status != HypothesisStatus.WITHHELD
+    ]
+    names = hypothesis_names(shown, run_sources)
 
     def readable(text: str) -> str:
-        # Source ids become "title (url)" (specs/005); record text is never read as markup.
-        return escape(link_sources(text, run_sources, "plain"))
+        # Source ids become "title (url)" and hypothesis ids the hypothesis's name (specs/005);
+        # record text is never read as markup.
+        return escape(link_references(text, run_sources, names, "plain"))
 
     console.rule(readable(h.title) if h.title else h.id)
     console.print(

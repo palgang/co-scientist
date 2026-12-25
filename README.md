@@ -157,7 +157,8 @@ no overview yet), steer it, read each hypothesis with its reviews, matches, rati
 lineage, sources and provenance (all labelled unverified), follow the tournament, and export the
 results. Sources that
 the models cite by id inside the text are shown by title, linked to the source; an id that no
-retrieved source has reads "unavailable source". A research direction the Proximity agent could not
+retrieved source has reads "unavailable source". Hypotheses named by id in the text are likewise
+shown by title, linked to their page, or as "unavailable hypothesis". A research direction the Proximity agent could not
 name reads "Unlabelled direction N".
 
 A member can choose a Gemini model for each agent of a new run; agents left alone use the

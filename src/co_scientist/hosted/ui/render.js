@@ -106,9 +106,12 @@ const STATE_LABEL = {
   completed: 'Completed', refused: 'Refused', failed: 'Failed', deleted: 'Deleted',
 };
 
-// Source ids that models write into text, and unnamed clusters (specs/005 contracts/api.md).
-const SOURCE_ID = /\bsrc_[0-9A-HJKMNP-TV-Z]{26}\b/g;
+// Source and hypothesis ids that models write into text, and unnamed clusters (specs/005 contracts/api.md).
+const REFERENCE_ID = /\b(src|hyp)_[0-9A-HJKMNP-TV-Z]{26}\b/g;
+const HYPOTHESIS_ID = /\bhyp_[0-9A-HJKMNP-TV-Z]{26}\b/g;
 export const UNAVAILABLE_SOURCE = 'unavailable source';
+export const UNAVAILABLE_HYPOTHESIS = 'unavailable hypothesis';
+const NAME_LENGTH = 80;
 
 function sourceMap(...lists) {
   const map = new Map();
@@ -117,6 +120,19 @@ function sourceMap(...lists) {
 }
 
 const sourceLabel = (s) => (s.title || '').trim() || s.url;
+
+// Everything text in a run may refer to: its sources, and its hypotheses with the page of each.
+function referenceMap(runId, rows, ...sourceLists) {
+  const map = sourceMap(...sourceLists);
+  const named = rows.map((x) => {
+    const title = (x.title || '').trim();
+    // A name inside a name is not spelled out, so names never nest.
+    const name = plainSources((title || x.summary).replace(HYPOTHESIS_ID, 'another hypothesis'), map);
+    return { id: x.id, title: title || name.length <= NAME_LENGTH ? name : `${name.slice(0, NAME_LENGTH)}…`, page: hypHref(runId, x.id) };
+  });
+  for (const x of named) map.set(x.id, x);
+  return map;
+}
 
 function substitute(text, sources, known) {
   const lookup = sources instanceof Map ? sources : sourceMap(sources);
@@ -127,10 +143,10 @@ function substitute(text, sources, known) {
     else if (part !== '') out.push(part);
   };
   let last = 0;
-  for (const m of str.matchAll(SOURCE_ID)) {
+  for (const m of str.matchAll(REFERENCE_ID)) {
     push(str.slice(last, m.index));
     const s = lookup.get(m[0]);
-    push(s ? known(s) : UNAVAILABLE_SOURCE);
+    push(s ? known(s) : m[1] === 'hyp' ? UNAVAILABLE_HYPOTHESIS : UNAVAILABLE_SOURCE);
     last = m.index + m[0].length;
   }
   push(str.slice(last));
@@ -146,11 +162,15 @@ export function sourceFacts(src) {
   return check ? `${kind}; ${check}` : kind;
 }
 
-// Text with each source id shown as the source's title, linked when its URL is http or https.
+// Text with each source id shown as the source's title, linked when its URL is http or https, and
+// each hypothesis id as the hypothesis's name, linked to its page.
 export function sourceText(text, sources) {
-  return substitute(text, sources, (s) => (safeUrl(s.url)
-    ? h('a', { href: safeUrl(s.url), rel: 'noopener noreferrer', target: '_blank' }, sourceLabel(s))
-    : sourceLabel(s)));
+  return substitute(text, sources, (s) => {
+    if (s.page) return h('a', { href: s.page }, s.title);
+    return safeUrl(s.url)
+      ? h('a', { href: safeUrl(s.url), rel: 'noopener noreferrer', target: '_blank' }, sourceLabel(s))
+      : sourceLabel(s);
+  });
 }
 
 // The same as one string, for text that is already inside a link or a heading.
@@ -391,6 +411,7 @@ export function runView({ me, detail, rows = [], sources = [], overview = null, 
   const s = detail.status;
   const c = allowedControls(me, m);
   const p = paginate(rows, page);
+  const refs = referenceMap(m.id, rows, sources);
   const withheld = s ? s.hypotheses.withheld || 0 : 0;
   return h('section', { 'aria-labelledby': 'run-h' },
     h('p', null, h('a', { href: '#/' }, 'All runs')),
@@ -413,7 +434,7 @@ export function runView({ me, detail, rows = [], sources = [], overview = null, 
       h('p', null, `Spend: ${usd(m.spend_usd)} USD, ${m.tokens} tokens`, m.unpriced_calls ? `, ${m.unpriced_calls} calls of unknown cost` : ''),
       runModelsBlock(m.models)),
     s ? [
-      overviewSection(m, overview, rows, sourceMap(sources)),
+      overviewSection(m, overview, rows, refs),
       h('h2', null, 'Progress'),
       table('Budget', ['Limit', 'Used', 'Left', 'Total'], s.budget.map((b) => h('tr', null, h('td', null, b.limit), h('td', { class: 'num' }, b.used), h('td', { class: 'num' }, b.left), h('td', { class: 'num' }, b.total)))),
       table('Tasks by agent', ['Agent', 'Queued', 'Running', 'Done', 'Failed'], Object.entries(s.tasks).map(([agent, t]) =>
@@ -424,7 +445,7 @@ export function runView({ me, detail, rows = [], sources = [], overview = null, 
       withheld ? h('p', { class: 'withheld' }, `${withheld} hypothesis withheld by the safety screen`) : null,
     ] : h('p', null, m.state === 'refused' ? 'The goal was refused by the safety screen.' : 'Waiting for the run to be planned…'),
     h('h2', null, 'Hypotheses'),
-    rows.length ? table('Hypotheses', ['Rank', 'Hypothesis', 'Elo', 'Matches', 'Status', 'Author'], hypothesisRows(m.id, p.items, sourceMap(sources))) : h('p', null, 'None yet.'),
+    rows.length ? table('Hypotheses', ['Rank', 'Hypothesis', 'Elo', 'Matches', 'Status', 'Author'], hypothesisRows(m.id, p.items, refs)) : h('p', null, 'None yet.'),
     pager(p.page, p.pages, runHref(m.id)),
     c.steer ? h('details', null, h('summary', null, 'Add your own hypothesis'),
       h('form', { 'data-form': 'add-hypothesis' },
@@ -438,7 +459,7 @@ export function runView({ me, detail, rows = [], sources = [], overview = null, 
 export function hypothesisView({ me, meta, detail, tournament, rows = [], sources: runSources = [], error = null, notice = null, values = {} }) {
   const x = detail.hypothesis;
   const sources = detail.sources || [];
-  const refs = sourceMap(runSources, sources);
+  const refs = referenceMap(meta.id, rows, runSources, sources);
   const titles = new Map(rows.map((y) => [y.id, plainSources(y.title || y.summary, refs)]));
   const name = (id) => titles.get(id) || id;
   const c = allowedControls(me, meta);
@@ -499,7 +520,7 @@ export function hypothesisView({ me, meta, detail, tournament, rows = [], source
 export function tournamentView({ meta, tournament, rows, sources = [], page = 1, error = null }) {
   const top = rows.filter((x) => x.rank).slice(0, 10).map((x) => x.id);
   const shown = paginate(tournament.matches, page);
-  const refs = sourceMap(sources);
+  const refs = referenceMap(meta.id, rows, sources);
   const title = new Map(rows.map((x) => [x.id, plainSources(x.title || x.summary, refs)]));
   const name = (id) => title.get(id) || id;
   return h('section', { 'aria-labelledby': 'tour-h' },

@@ -53,5 +53,5 @@ Rules:
   them without a visible error.
 - A form or control sends one request at a time: a second submit while the first runs is ignored.
 - A malformed link opens its view with the text as given; the API then answers "not found".
-- Source ids inside record text are shown as source titles and research directions by name, never
+- Source and hypothesis ids inside record text are shown as titles and research directions by name, never
   as ids ([005 contracts/api.md](../../005-readable-references/contracts/api.md)).

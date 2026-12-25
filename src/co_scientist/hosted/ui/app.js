@@ -83,7 +83,7 @@ async function load(rt, extra = {}) {
   }
   const [tournament, sources] = await Promise.all([api.tournament(rt.id), api.sources(rt.id)]);
   if (rt.view === 'tournament') {
-    return { node: r.tournamentView({ meta: detail.meta, tournament, rows: await api.hypotheses(rt.id), sources, page: rt.page, ...extra }) };
+    return { node: r.tournamentView({ meta: detail.meta, tournament, rows: await api.hypotheses(rt.id, true), sources, page: rt.page, ...extra }) };
   }
   const [hyp, rows] = await Promise.all([api.hypothesis(rt.id, rt.hid), api.hypotheses(rt.id, true)]);
   return { node: r.hypothesisView({ me, meta: detail.meta, detail: hyp, tournament, rows, sources, ...extra }) };

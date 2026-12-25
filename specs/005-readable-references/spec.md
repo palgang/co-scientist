@@ -96,6 +96,33 @@ no `src_…` id.
 4. **Given** any export or JSON output, **When** it is produced, **Then** the machine-readable JSON
    keeps the stored records unchanged, ids included.
 
+---
+
+### User Story 4 - Follow an inline mention of a hypothesis (Priority: P1)
+
+A member reads a research overview that names a hypothesis by its id ("postulated by `hyp_…`"). The
+mention shows that hypothesis's title and, in the web UI, links to its page. The same holds in every
+other text User Story 1 and User Story 3 cover. (Added 2026-12-25: the agents receive hypothesis ids
+in their prompts and repeat them in prose, which the first version of this feature left as written.)
+
+**Why this priority**: The overview is the first thing a member reads, and an id says nothing there.
+
+**Independent Test**: Seed a run whose overview, feedback, hypothesis text, reviews and debates name
+one visible and one unknown hypothesis id; check that the title and "unavailable hypothesis" are
+shown on every page, in the Markdown export and by `hypotheses show`, and no such id in the text.
+
+**Acceptance Scenarios**:
+
+1. **Given** text that names a hypothesis of the run, **When** it is shown in the web UI, **Then** the
+   mention reads as the hypothesis's title, or the start of its summary when untitled, linked to its
+   page.
+2. **Given** the same text in the Markdown export or `hypotheses show`, **When** it is produced,
+   **Then** the mention reads as that name in quotation marks.
+3. **Given** text that names a withheld hypothesis or one the run does not have, **When** it is shown,
+   **Then** the mention reads "unavailable hypothesis" and is not a link.
+4. **Given** a debate that names a rejected or unranked hypothesis, **When** the tournament page is
+   shown, **Then** the mention still reads as its title.
+
 ### Edge Cases
 
 - Several ids in one bracket, such as `[src_A, src_B]`: each id is replaced in place; the
@@ -104,8 +131,10 @@ no `src_…` id.
 - A title containing Markdown brackets: escaped in the Markdown export so the link stays intact.
 - A review truncated for the export: a source id is never cut in half by the truncation.
 - Text that only looks like an id (wrong length or characters, such as `src_1`): left as written.
-- Hypothesis, run and match ids that the UI and export already show on purpose (lineage links, the
-  "Not ranked" list) are out of scope; only cluster and source ids are affected.
+- Hypothesis, run and match ids that the export and command line print on purpose, outside free text
+  (the id under each hypothesis heading, "Evolved from", the "Not ranked" list), are out of scope.
+- A hypothesis title that itself names a hypothesis: inside a mention of the first, the second reads
+  "another hypothesis", so that names never nest.
 
 ## Requirements *(mandatory)*
 
@@ -126,6 +155,11 @@ no `src_…` id.
   remain unchanged; the substitution is presentation only.
 - **FR-R06**: Tests MUST be offline and cover the label fallback and the id-to-link substitution in
   the UI, the Markdown export and the command line.
+- **FR-R07**: In the text FR-R02 covers, every well-formed hypothesis id MUST be replaced by the name
+  (title, or the start of the summary when untitled) of the run's hypothesis with that id, linked to
+  its page where the surface allows links.
+- **FR-R08**: A well-formed hypothesis id that names a withheld hypothesis, or none of the run's, MUST
+  be shown as "unavailable hypothesis", never as the id, a title or a link (FR-021).
 
 ### Key Entities
 
@@ -140,6 +174,8 @@ no `src_…` id.
   hypothesis page, the run page, the tournament page or the Markdown export.
 - **SC-R02**: 100% of inline references to retrieved sources link to the same URL as the Sources list.
 - **SC-R03**: 0 references to unretrieved sources are shown as links.
+- **SC-R04**: No `hyp_…` id appears in the text of the hypothesis, run and tournament pages, or inside
+  free text in the Markdown export.
 
 ## Assumptions
 
@@ -150,7 +186,7 @@ no `src_…` id.
 - The models keep writing ids; prompts are not changed here. Asking the models not to put ids in
   prose would change prompt versions and recordings and can be a separate change.
 - A well-formed source id is `src_` followed by 26 upper-case Crockford base-32 characters, the form
-  every stored source id has.
+  every stored source id has. A well-formed hypothesis id is `hyp_` followed by the same.
 
 ## Dependencies
 
@@ -160,4 +196,4 @@ no `src_…` id.
 ## Out of Scope
 
 - Changing prompts, the Proximity agent or stored labels; naming unlabelled clusters with a model.
-- Hiding hypothesis, run or match ids that are shown on purpose.
+- Hiding hypothesis, run or match ids that are shown on purpose, outside free text.
