@@ -12,8 +12,12 @@ from fastapi.testclient import TestClient
 from co_scientist.config import AppConfig, ConfigError, parse_config
 from co_scientist.hosted.api import create_app
 from co_scientist.hosted.records import RunMeta, TeamSettings
+from co_scientist.hosted.snapshot import SnapshotWriter, download
 from co_scientist.hosted.team import SETTINGS_KEY
+from co_scientist.memory.sqlite_store import SQLiteMemory
+from co_scientist.models.base import AgentName
 from co_scientist.models.run import Budget
+from co_scientist.models.telemetry import AgentTask, TaskStatus
 from tests.contract.test_hosted_api import ADMIN, ANN, GOAL, Env, header_identity
 from tests.unit.test_model_choice import MODELS, config
 
@@ -316,3 +320,25 @@ def test_status_messages_do_not_quote_projects_or_urls(env: ModelsEnv) -> None:
 def test_settings_stored_before_the_feature_still_load(env: ModelsEnv) -> None:
     env.team.store.put(SETTINGS_KEY, json.dumps({"admins": [ADMIN]}).encode())
     assert env.team.settings().allowed_models == []
+
+
+async def test_task_failures_do_not_quote_projects_or_urls(env: ModelsEnv) -> None:
+    run_id = env.start(budget={"max_iterations": 1})["id"]
+    meta = await env.work(run_id)
+    db = env.tmp_path / "edit.db"
+    generation = download(env.team.store, run_id, db)
+    memory = SQLiteMemory(db)
+    memory.put(
+        AgentTask(
+            run_id=str(meta.run_id),
+            agent=AgentName.RANKING,
+            status=TaskStatus.FAILED,
+            error="ProviderError: projects/secret-proj/x not found at https://secret-host/v1",
+        )
+    )
+    SnapshotWriter(env.team.store, run_id, generation).upload(db)
+    memory.close()
+    response = env.call("GET", f"/api/runs/{run_id}")
+    [failure] = [f for f in response.json()["status"]["task_failures"] if f["agent"] == "ranking"]
+    assert "not found" in failure["reason"]
+    assert "secret-proj" not in response.text and "secret-host" not in response.text

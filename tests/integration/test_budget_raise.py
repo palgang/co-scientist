@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from co_scientist import steering
 from co_scientist.agents.meta_review import FEEDBACK, OVERVIEW
 from co_scientist.config import builtin_config
 from co_scientist.hosted.launcher import RecordingLauncher
@@ -82,6 +83,35 @@ async def test_a_raised_run_does_new_work_within_the_new_limit(memory: SQLiteMem
     overviews = summaries(memory, run, OVERVIEW)
     assert len(overviews) == 2, "the first overview is kept"
     assert overviews[-1].iteration == run.iteration
+
+
+async def test_a_stop_keeps_unreviewed_hypotheses_for_the_resume(
+    memory: SQLiteMemory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 001 FR-014: only a completed run closes hypotheses that still await review."""
+    write_overview = Supervisor._write_overview
+    added: list[str] = []
+
+    async def adding(self: Supervisor, state: _RunState) -> None:
+        if not added:
+            added.append(steering.add_hypothesis(memory, state.run.id, summary="Added late").id)
+        await write_overview(self, state)
+
+    monkeypatch.setattr(Supervisor, "_write_overview", adding)
+    run = await stopped_run(memory)
+    [late] = added
+
+    def reviews() -> list[AgentTask]:
+        tasks = memory.list(AgentTask, run_id=run.id)
+        return [t for t in tasks if t.payload.get("hypothesis_id") == late]
+
+    assert memory.get(Hypothesis, late).status == HypothesisStatus.NEW
+    assert [t.status for t in reviews()] == [TaskStatus.QUEUED]
+
+    raise_limit(memory, run)
+    run = await new_supervisor(memory).execute(run.id)
+    assert reviews()[0].status == TaskStatus.DONE
+    assert [r for r in memory.list(Review, run_id=run.id) if r.hypothesis_id == late]
 
 
 def closing_state(memory: SQLiteMemory, run: Run) -> _RunState:

@@ -12,7 +12,7 @@ Record shapes mirror [data-model.md](../data-model.md) and the CLI's JSON output
 | `PUT /api/settings` | admin | updated `TeamSettings`; audited |
 | `GET /api/runs` | any member | `[RunMeta]`, newest first, without deleted runs |
 | `POST /api/runs` | any member | `201 RunMeta` (`queued`) and a worker starts. Body: `{goal, constraints[], preferences[], seed_hypotheses[], budget?}`. `409 team_cap_reached` with the cap and spend; `409 too_many_runs` above `max_concurrent_runs` |
-| `GET /api/runs/{id}` | any member | `{meta, status}`; `status` is the CLI's `status --json` for the run, or null before planning |
+| `GET /api/runs/{id}` | any member | `{meta, status}`; `status` is the CLI's `status --json` for the run (project identifiers and URLs hidden in its status message and `task_failures`), or null before planning |
 | `GET /api/runs/{id}/hypotheses` | any member | ranked list as `hypotheses list --json`; `?all=true` includes rejected (never withheld) |
 | `GET /api/runs/{id}/hypotheses/{hid}` | any member | `hypotheses show --json`: text, reviews, matches, Elo history, cluster, lineage, sources, provenance |
 | `GET /api/runs/{id}/tournament` | any member | `{matches[], elo_history{hid: [[at, elo]]}, clusters[]}` without withheld hypotheses |

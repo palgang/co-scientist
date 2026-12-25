@@ -109,6 +109,9 @@ scientist hypothesis is rated in the tournament and the review appears in later 
    hypothesis and used as input to the next meta-review.
 3. **Given** a stopped or interrupted run, **When** the scientist resumes it, **Then** it continues
    from the last saved state without repeating completed work.
+4. **Given** a run that stopped on its budget with hypotheses still awaiting review, **When** the
+   scientist resumes it with room in the budget, **Then** those hypotheses are reviewed and can
+   enter the tournament.
 
 ---
 
@@ -196,7 +199,10 @@ agent, token usage and duration.
   state.
 - **FR-014**: The supervisor MUST stop the run when the budget is spent or when its stopping rule is
   met (for example, the top of the leaderboard stays stable for a set number of matches), and MUST
-  still produce the meta-review and overview from existing results.
+  still produce the meta-review and overview from existing results. A run that stops but can be
+  resumed MUST keep the hypotheses still awaiting review, with their queued reviews, so they are
+  reviewed when it resumes. Only a completed run, which never executes again, closes them, with
+  the reason.
 - **FR-015**: All run state (goal, configuration, hypotheses, reviews, matches, ratings, feedback,
   task queue) MUST be saved as it changes so a run can resume after interruption.
 
@@ -237,6 +243,10 @@ agent, token usage and duration.
   the flag recorded.
 - **FR-022**: Every model call MUST be logged with agent, task, input and output token counts,
   duration and outcome, and run status MUST be queryable while running.
+- **FR-027**: Run status MUST say why tasks failed: for each agent, the recorded reason and how many
+  tasks failed for it. A task can fail without any failed model call (for example when no budget is
+  left for it). Reasons MUST NOT quote model output, which could describe a withheld hypothesis
+  (FR-021).
 
 ### Key Entities
 

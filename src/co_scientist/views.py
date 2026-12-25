@@ -5,6 +5,7 @@ Both surfaces return the same shapes (specs/001 contracts/cli.md, specs/003 cont
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,6 +17,9 @@ from co_scientist.models.review import Review
 from co_scientist.models.run import BudgetRaise, Run
 from co_scientist.models.telemetry import AgentTask, ModelCallRecord, SourceRecord, TaskStatus
 from co_scientist.models.tournament import TournamentMatch
+
+# The longest failure reason shown, in characters.
+MAX_REASON = 300
 
 
 def budget_view(run: Run) -> list[dict[str, str]]:
@@ -98,6 +102,33 @@ def hypothesis_detail(memory: ContextMemory, h: Hypothesis) -> HypothesisDetail:
     return HypothesisDetail(h, reviews, matches, sources, elo_history)
 
 
+def _failure_reason(error: str | None) -> str:
+    """A task's recorded error as one short line that quotes no model output.
+
+    A validation error quotes the output from its second line on, and a refusal can describe what
+    was refused. Either could reveal a withheld hypothesis (specs/001 FR-021, FR-027).
+    """
+    if not error or not error.strip():
+        return "no reason recorded"
+    if error.startswith("RefusalError:"):
+        return "RefusalError: the model declined"
+    line = error.strip().splitlines()[0].rstrip(": ")
+    return line if len(line) <= MAX_REASON else line[: MAX_REASON - 1] + "…"
+
+
+def task_failures(tasks: list[AgentTask]) -> list[dict[str, Any]]:
+    """Why tasks failed, with how many failed for each agent, kind of work and reason."""
+    counts = Counter(
+        (t.agent.value, t.payload.get("kind"), _failure_reason(t.error))
+        for t in tasks
+        if t.status == TaskStatus.FAILED
+    )
+    return [
+        {"agent": agent, "kind": kind, "reason": reason, "count": count}
+        for (agent, kind, reason), count in counts.items()
+    ]
+
+
 def status_payload(memory: ContextMemory, run: Run, top: int = 10) -> dict[str, Any]:
     """`co-scientist status --json` for a run."""
     hyps = memory.list(Hypothesis, run_id=run.id)
@@ -106,7 +137,8 @@ def status_payload(memory: ContextMemory, run: Run, top: int = 10) -> dict[str, 
         key=lambda h: (-(h.elo or 0.0), h.id),
     )[: max(0, top)]
     per_agent: dict[str, dict[str, int]] = {}
-    for task in memory.list(AgentTask, run_id=run.id):
+    tasks = memory.list(AgentTask, run_id=run.id)
+    for task in tasks:
         row = per_agent.setdefault(task.agent.value, {s.value: 0 for s in TaskStatus})
         row[task.status.value] += 1
     calls = memory.list(ModelCallRecord, run_id=run.id)
@@ -142,6 +174,7 @@ def status_payload(memory: ContextMemory, run: Run, top: int = 10) -> dict[str, 
         ],
         "hypotheses": {s.value: sum(1 for h in hyps if h.status == s) for s in HypothesisStatus},
         "tasks": per_agent,
+        "task_failures": task_failures(tasks),
         "model_calls": {
             "total": len(calls),
             "failed": sum(1 for c in calls if c.error),

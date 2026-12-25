@@ -232,8 +232,10 @@ be held across network I/O. Two things follow. A meta-review prompt is a snapsho
 hypothesis can be withheld while the model is writing; the agent re-reads the withheld set when
 the call returns and throws the result away if it grew, because prose generated from a stale
 snapshot cannot be filtered by id afterwards. And a hypothesis can be added during that same
-window; the terminal transaction closes any hypothesis still awaiting its first review, with a
-reason, rather than leaving it looking like a contender on a run that will never execute again.
+window; when the run completes, the terminal transaction closes any hypothesis still awaiting
+review, with a reason, rather than leaving it looking like a contender on a run that will never
+execute again. A run that stops can be resumed, so its unreviewed hypotheses and their queued
+reviews are kept (FR-014).
 
 | Field | Type | Notes |
 |---|---|---|

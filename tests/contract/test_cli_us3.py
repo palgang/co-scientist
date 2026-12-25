@@ -228,6 +228,7 @@ def test_status_before_and_after_a_run(tmp_path: Path, fake_providers: None) -> 
         "leaderboard",
         "hypotheses",
         "tasks",
+        "task_failures",
         "model_calls",
         "non_eu_processing",
     }

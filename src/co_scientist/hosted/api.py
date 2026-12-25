@@ -373,6 +373,8 @@ def create_app(
         if status:
             if status["run"]["status_message"]:
                 status["run"]["status_message"] = public_text(status["run"]["status_message"])
+            for failure in status["task_failures"]:
+                failure["reason"] = public_text(failure["reason"])
             status["non_eu_processing"] = public_routes(status["non_eu_processing"])
         raisable = budget_raise.offer(ws[1], meta.budget.max_cost_usd) if ws else None
         return {

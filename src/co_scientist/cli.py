@@ -655,6 +655,10 @@ def status_cmd(
             row = per_agent[agent]
             task_table.add_row(agent, *[str(row[s.value]) for s in TaskStatus])
         console.print(task_table)
+    for failure in views.task_failures(tasks):
+        work = failure["agent"] + (f" ({failure['kind']})" if failure["kind"] else "")
+        # Recorded text can contain brackets, which are not markup here.
+        console.print(f"  {failure['count']} {work} failed: {failure['reason']}", markup=False)
     failed_calls = sum(1 for c in calls if c.error)
     console.print(
         f"  model calls: {len(calls)}"
